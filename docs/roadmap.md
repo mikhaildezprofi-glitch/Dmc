@@ -6,10 +6,15 @@ The roadmap is gated by evidence, not calendar promises.
 
 - [x] Create a clean, independent repository.
 - [x] Record mobile-first scope and legacy-project isolation.
-- [ ] Review architecture, threat model and protocol.
+- [x] Draft architecture, threat model, protocol, API and state machines.
+- [x] Add task/result JSON Schemas and OpenAPI contract.
+- [x] Add contract validation script and GitHub Actions workflow.
+- [x] Add initial Kotlin Android Worker scaffold and Android build workflow.
+- [ ] Observe successful contract-validation and Android-build workflow runs.
+- [ ] Review cryptographic design and validate Android Keystore behavior on S23 FE.
 - [ ] Select infrastructure only after free-tier and cost analysis.
 
-Exit: documented decisions, bounded protocol and reviewed security baseline.
+Exit: reviewed specifications, passing CI, verified device-key behavior and bounded security baseline.
 
 ## Stage 1 — Single-device vertical slice
 
