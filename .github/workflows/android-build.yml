@@ -6,7 +6,7 @@ on:
     branches: ["main", "foundation/**", "feature/**"]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: dmc-android-build-${{ github.ref }}
   cancel-in-progress: true
@@ -36,3 +36,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           archive: false
+      - name: Publish public APK release
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-release]')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0
+          name: DMC Mobile Worker 0.1.0
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: app/build/outputs/apk/debug/app-debug.apk
