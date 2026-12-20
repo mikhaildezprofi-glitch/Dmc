@@ -1,5 +1,13 @@
 name: Deploy DMC control plane
 on:
+  push:
+    branches:
+      - foundation/dmc-protocol-v1
+    paths:
+      - "server/worker/**"
+      - "server/migrations/**"
+      - "server/wrangler.jsonc"
+      - ".github/workflows/deploy-control-plane.yml"
   workflow_dispatch:
 permissions:
   contents: read
