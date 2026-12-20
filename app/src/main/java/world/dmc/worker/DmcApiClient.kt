@@ -24,6 +24,9 @@ class DmcApiClient(private val baseUrl: String) {
         return request("POST", "/v1/devices/enroll", null, body)
     }
 
+    fun rotateRecovery(token: String): JSONObject =
+        request("POST", "/v1/devices/recovery/rotate", token, JSONObject())
+
     fun recover(recoveryCode: String, newPublicKey: String): JSONObject {
         val body = JSONObject()
             .put("recovery_code", recoveryCode)

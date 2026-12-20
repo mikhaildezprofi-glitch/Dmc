@@ -71,6 +71,7 @@ class ServerConnectionActivity : Activity() {
             setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
         }
         content.addView(recoveryCode)
+        content.addView(button("Создать / обновить Recovery Code") { rotateRecovery() })
         content.addView(button("Восстановить прежнюю регистрацию") { recover() })
         content.addView(button("1 · Проверить сервер") { checkHealth() })
         content.addView(button("2 · Зарегистрировать это устройство") { enroll() })
@@ -130,6 +131,18 @@ class ServerConnectionActivity : Activity() {
                 report("✓ Регистрация успешна. Device ID: ${result.getString("device_id")}. Сохраните Recovery Code из следующего окна отдельно от телефона.")
                 showRecoveryCode(result.getString("recovery_code"))
             } catch (e: Exception) { report("Регистрация не удалась: ${e.message}") }
+        }
+    }
+
+    private fun rotateRecovery() {
+        val (url, token) = credentials() ?: return
+        report("Создаю новый одноразовый Recovery Code для этой регистрации…")
+        executor.execute {
+            try {
+                val result = DmcApiClient(url).rotateRecovery(token)
+                report("Recovery Code создан. Сохраните его вне телефона. Предыдущий код, если был, больше не действует.")
+                showRecoveryCode(result.getString("recovery_code"))
+            } catch (e: Exception) { report("Не удалось создать Recovery Code: ${e.message}") }
         }
     }
 
