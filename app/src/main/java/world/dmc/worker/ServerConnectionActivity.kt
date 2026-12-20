@@ -148,6 +148,10 @@ class ServerConnectionActivity : Activity() {
 
     private fun recover() {
         val url = try { base() } catch (e: Exception) { report(e.message ?: "Invalid URL"); return }
+        if (!SecureTokenStore.load(this).isNullOrBlank()) {
+            report("Это устройство уже зарегистрировано. Сначала создайте Recovery Code кнопкой выше. Восстановление предназначено для новой установки без сохранённого токена.")
+            return
+        }
         val recovery = recoveryCode.text.toString().trim()
         if (recovery.isBlank()) { report("Введите Recovery Code. Одноразовый код регистрации здесь не подходит."); return }
         report("Проверяю Recovery Code и перевыпускаю ключ устройства…")
@@ -244,7 +248,7 @@ class ServerConnectionActivity : Activity() {
                 val thermalState = thermal()
                 val proof = ResultProofSigner.sign(this, ResultProofPayload(
                     keyId, taskId, attemptId, moduleId, moduleVersion, inputHash, output.outputSha256,
-                    duration, 32, "0.3.1", thermalState, thermalState
+                    duration, 32, "0.3.3", thermalState, thermalState
                 ))
                 val result = JSONObject()
                     .put("protocol_version", 1).put("task_id", taskId).put("attempt_id", attemptId)
@@ -253,7 +257,7 @@ class ServerConnectionActivity : Activity() {
                     .put("output_inline_base64", Base64.encodeToString(output.outputBytes, Base64.NO_WRAP))
                     .put("output_sha256", output.outputSha256)
                     .put("execution", JSONObject().put("duration_ms", duration).put("peak_memory_mb", 32)
-                        .put("worker_runtime_version", "0.3.1")
+                        .put("worker_runtime_version", "0.3.3")
                         .put("thermal_status_at_start", thermalState).put("thermal_status_at_end", thermalState))
                     .put("worker_proof", JSONObject().put("key_id", keyId).put("signature", proof))
                 val accepted = DmcApiClient(url).submitResult(token, taskId, result)
