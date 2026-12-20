@@ -1,47 +1,39 @@
 # DMC server deployment and first end-to-end test
 
-This is a test-only Cloudflare Worker + D1 control plane. It handles device enrollment, bearer-token authentication, heartbeat, one-task leasing, and deterministic result verification. It is not production-ready and does not handle billing or customer payloads.
+The DMC test control plane is deployed and responding.
 
-## Cloudflare setup (new DMC resources only)
+- Worker: https://dmc-control-plane.holy-sound-de98.workers.dev
+- Health: https://dmc-control-plane.holy-sound-de98.workers.dev/health
+- D1 database: `dmc-control-plane` (APAC)
+- Database schema: applied
+- Test mode: enabled; enrollment queues one synthetic SHA-256 task.
 
-1. Create a D1 database named `dmc-control-plane` in the Cloudflare dashboard.
-2. Copy its database ID into `server/wrangler.jsonc`, replacing `REPLACE_WITH_D1_DATABASE_ID`.
-3. In the repository settings, add Actions secrets `CLOUDFLARE_API_TOKEN` (Worker Scripts + D1 edit permissions), `CLOUDFLARE_ACCOUNT_ID`, and a new random `DMC_ADMIN_TOKEN` dedicated to this DMC server.
-4. Add Worker secret `DMC_ADMIN_TOKEN` using Wrangler: `npx wrangler secret put DMC_ADMIN_TOKEN` from the `server` directory.
-5. Run the deploy workflow. The Worker URL will be `https://dmc-control-plane.<your-account-subdomain>.workers.dev`.
+## First Android connection
 
-Do not reuse tokens from other projects. Create a dedicated Cloudflare API token for this repository.
+1. Install the DMC Worker 0.2.0 APK.
+2. Open `Подключить DMC-сервер / сквозной тест`.
+3. Enter the Worker URL above.
+4. Enter the one-time enrollment code supplied separately in the ChatGPT conversation.
+5. Tap `Проверить сервер`, then `Зарегистрировать это устройство`.
+6. Connect the phone to Wi-Fi and charging, keep battery at or above 40%, and make sure the device is cool.
+7. Tap `Отправить heartbeat`, then `Получить, выполнить и отправить серверное задание`.
 
-## Initialize the database
+The app stores the device-scoped token encrypted with AES-GCM using an Android Keystore key. The private signing key never leaves Android Keystore.
 
-From the `server` directory, run:
+## Server-side verification
 
-```sh
-npx wrangler d1 migrations apply dmc-control-plane --remote
-```
+On enrollment, the server issues a device ID, key ID and scoped bearer token. In test mode it queues a synthetic input. The phone leases the task, runs the allow-listed `dmc.cpu.sha256@1.0.0` module, signs the result with its P-256 device key and submits the result. The Worker independently recomputes the expected output and verifies the signature before marking the task `verified`.
 
-The deploy workflow deploys the Worker; apply migrations once after the D1 database is created.
+The D1 database can be inspected for device liveness and task state. A successful server response with `verification_state=verified` is not a payment event.
 
-## Create a one-time enrollment code
+## Re-deployment and admin operations
 
-```sh
-curl -X POST "https://YOUR-WORKER.workers.dev/v1/admin/enrollment-codes" \
-  -H "Authorization: Bearer YOUR_DMC_ADMIN_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"ttl_seconds":3600}'
-```
+The Worker is deployed on Cloudflare Workers and uses D1. For GitHub Actions redeployment, add repository Actions secrets `CLOUDFLARE_API_TOKEN` (Workers Scripts + D1 edit permissions) and `CLOUDFLARE_ACCOUNT_ID`. The current one-time enrollment code was inserted directly into D1; it is not stored in this repository.
 
-Use the returned `enrollment_code` in the Android app. The server stores only its SHA-256 hash and consumes it on enrollment.
+The admin routes are disabled until a dedicated `DMC_ADMIN_TOKEN` secret is configured on the Worker. Set it in Cloudflare Worker Settings -> Variables and Secrets as a secret. Do not reuse credentials from other projects.
 
-## First remote task
+## Test-only limitations
 
-`TEST_MODE=true` queues one synthetic SHA-256 task on successful enrollment. The Android worker leases it, computes the digest locally, signs the result with its Android Keystore key, and submits it. The server independently recomputes the expected output and verifies the ECDSA signature before marking the task `verified`.
-
-Check `GET /health` for service health. The Worker has no public task-creation route; the test task is created only as part of the test enrollment path.
-
-## Current test limitations
-
-- The Worker is a single-region prototype backed by D1.
-- Lease recovery, multi-worker scheduling fairness, token rotation, account ownership, abuse controls and full schema validation remain future work.
-- Test mode is enabled intentionally for the first synthetic end-to-end test. Disable it before any real use.
-- HTTP 202 with `verification_state=verified` is a successful cryptographic + deterministic verification result, not a payment event.
+- One Worker and one D1 database; no billing, payouts, customer payloads or production SLA.
+- Test mode is enabled only for this synthetic integration test. Disable it before any real workload.
+- Lease recovery, fairness, device revocation UX, schema validation, abuse controls and durable task retry remain incomplete.

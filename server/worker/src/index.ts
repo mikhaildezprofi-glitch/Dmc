@@ -1,6 +1,6 @@
 export interface Env {
   DB: D1Database;
-  DMC_ADMIN_TOKEN: string;
+  DMC_ADMIN_TOKEN?: string;
   DEVICE_TOKEN_TTL_DAYS?: string;
   TEST_MODE?: string;
 }

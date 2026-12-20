@@ -16,15 +16,6 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: server
           command: d1 migrations apply dmc-control-plane --remote
-      - name: Set DMC admin secret
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: server
-          command: secret put DMC_ADMIN_TOKEN
-          secrets: |
-            DMC_ADMIN_TOKEN
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v3
         with:
