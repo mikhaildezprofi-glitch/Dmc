@@ -114,7 +114,7 @@ class RemoteWorkerService : Service() {
         val thermalEnd = thermal()
         val proof = ResultProofSigner.sign(this, ResultProofPayload(
             keyId, taskId, attemptId, moduleId, moduleVersion, inputHash, output.outputSha256,
-            duration, 32, "0.3.3", thermalStart, thermalEnd
+            duration, 32, "0.3.5", thermalStart, thermalEnd
         ))
         val result = JSONObject()
             .put("protocol_version", 1).put("task_id", taskId).put("attempt_id", attemptId)
@@ -123,7 +123,7 @@ class RemoteWorkerService : Service() {
             .put("output_inline_base64", Base64.encodeToString(output.outputBytes, Base64.NO_WRAP))
             .put("output_sha256", output.outputSha256)
             .put("execution", JSONObject().put("duration_ms", duration).put("peak_memory_mb", 32)
-                .put("worker_runtime_version", "0.3.3")
+                .put("worker_runtime_version", "0.3.5")
                 .put("thermal_status_at_start", thermalStart).put("thermal_status_at_end", thermalEnd))
             .put("worker_proof", JSONObject().put("key_id", keyId).put("signature", proof))
         val accepted = api.submitResult(token, taskId, result)
