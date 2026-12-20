@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dmc.invalid/schemas/result-v1.schema.json",
+  "title": "DMC Result Envelope v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "task_id",
+    "attempt_id",
+    "module_id",
+    "module_version",
+    "input_sha256",
+    "output_sha256",
+    "execution",
+    "worker_proof"
+  ],
+  "properties": {
+    "protocol_version": { "const": 1 },
+    "task_id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+$" },
+    "attempt_id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+$" },
+    "module_id": { "type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "module_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "input_sha256": { "$ref": "#/$defs/sha256" },
+    "output_ref": { "type": "string", "maxLength": 512 },
+    "output_inline_base64": { "type": "string", "maxLength": 139810136 },
+    "output_sha256": { "$ref": "#/$defs/sha256" },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["duration_ms", "peak_memory_mb", "worker_runtime_version"],
+      "properties": {
+        "duration_ms": { "type": "integer", "minimum": 0, "maximum": 3600000 },
+        "peak_memory_mb": { "type": "integer", "minimum": 0, "maximum": 32768 },
+        "worker_runtime_version": { "type": "string", "maxLength": 64 },
+        "thermal_status_at_start": { "type": "string", "enum": ["none", "light", "moderate", "severe", "critical", "unknown"] },
+        "thermal_status_at_end": { "type": "string", "enum": ["none", "light", "moderate", "severe", "critical", "unknown"] }
+      }
+    },
+    "worker_proof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key_id", "signature"],
+      "properties": {
+        "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "signature": { "type": "string", "minLength": 16, "maxLength": 2048 }
+      }
+    }
+  },
+  "oneOf": [
+    { "required": ["output_ref"], "not": { "required": ["output_inline_base64"] } },
+    { "required": ["output_inline_base64"], "not": { "required": ["output_ref"] } }
+  ],
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  }
+}
