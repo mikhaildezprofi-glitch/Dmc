@@ -15,7 +15,7 @@ paths:
     post:
       operationId: enrollDevice
       security: []
-      summary: Enroll a device using a one-time owner-issued code
+      summary: Enroll a device using a one-time owner-issued code and its public signing key
       requestBody:
         required: true
         content:
@@ -23,7 +23,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [enrollment_code, app_version, platform, capability_profile, owner_policy]
+              required: [enrollment_code, app_version, platform, device_public_key_spki_base64, capability_profile, owner_policy]
               properties:
                 enrollment_code:
                   type: string
@@ -34,6 +34,12 @@ paths:
                   maxLength: 64
                 platform:
                   const: android
+                device_public_key_spki_base64:
+                  type: string
+                  description: Base64-encoded X.509 SubjectPublicKeyInfo DER for an EC P-256 public key. Never a private key.
+                  minLength: 80
+                  maxLength: 512
+                  pattern: '^[A-Za-z0-9+/]+={0,2}$'
                 capability_profile:
                   type: object
                 owner_policy:
@@ -45,9 +51,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [device_id, access_token, token_expires_at, server_time]
+                required: [device_id, key_id, access_token, token_expires_at, server_time]
                 properties:
                   device_id: { type: string }
+                  key_id: { type: string }
                   access_token: { type: string, writeOnly: true }
                   token_expires_at: { type: string, format: date-time }
                   server_time: { type: string, format: date-time }
@@ -265,7 +272,7 @@ components:
       description: Lease expired
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+          schema: { $ref: '#/components/responses/Error' }
     PayloadTooLarge:
       description: Request exceeds configured payload limits
       content:
