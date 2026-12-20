@@ -239,7 +239,17 @@ class ServerConnectionActivity : Activity() {
         report("Запрашиваю задачу из серверной очереди…")
         executor.execute {
             try {
-                val lease = DmcApiClient(url).lease(token)
+                val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) ?: 0
+                val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                val percent = if (scale > 0) level * 100 / scale else 0
+                val charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+                val memory = ActivityManager.MemoryInfo()
+                (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+                val api = DmcApiClient(url)
+                api.heartbeat(token, "ready", percent, charging, thermal(), network(),
+                    (memory.availMem / 1048576).toInt())
+                val lease = api.lease(token)
                 val task = lease.optJSONObject("task")
                 if (task == null) { report("✓ Сервер доступен. Очередь пуста, заданий нет."); return@execute }
                 val taskId = task.getString("task_id")
