@@ -92,7 +92,10 @@ class RemoteWorkerService : Service() {
         val lease = api.lease(token)
         val task = lease.optJSONObject("task")
         if (task == null) {
-            updateNotification("На сервере нет заданий · следующий опрос через ${pollSeconds} с")
+            val deferred = lease.optString("deferred_reason")
+            updateNotification(if (deferred == "DEVICE_SAFETY_GATE")
+                "Сервер отложил выдачу: проверьте зарядку, заряд ≥40%, Wi-Fi и температуру"
+            else "На сервере нет заданий · следующий опрос через ${pollSeconds} с")
             return
         }
 
