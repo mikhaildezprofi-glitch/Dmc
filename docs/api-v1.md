@@ -21,7 +21,7 @@ Enroll a device using a one-time code.
 
 Request fields: `enrollment_code`, `app_version`, `platform`, `device_public_key_spki_base64`, `capability_profile`, `owner_policy`.
 
-Response: `device_id`, `key_id`, `access_token`, `token_expires_at`, `server_time`.
+Response: `device_id`, `key_id`, `access_token`, `token_expires_at`, `recovery_code`, `recovery_code_notice`, `server_time`. The recovery code is shown once, stored hashed by the server, and rotated after recovery.
 
 The endpoint must validate the public key as P-256 SPKI, rate-limit attempts, consume the code atomically, and reject duplicate enrollment unless the owner explicitly re-enrolls.
 
@@ -31,7 +31,7 @@ Authenticated device liveness and bounded telemetry.
 
 Request fields: `app_version`, `worker_state`, `capability_profile_version`, `available_resources`, `thermal_status`, `battery_percent`, `charging`, `network_class`, `observed_at`.
 
-Response: `server_time`, `poll_after_seconds`, `policy_revision`, `control_state`.
+Response: `server_time`, `poll_after_seconds`, `policy_revision`, `control_state`. The v1 worker heartbeat is validated against bounded field types and enums. The server stores a normalized telemetry snapshot and coalesces routine D1 writes to at most one per 60 seconds, while immediately persisting safety-state changes (charging, battery threshold, network class or thermal state). The current poll interval is 60 seconds.
 
 Do not collect continuous location, contacts, installed-app lists or unrelated personal telemetry.
 
@@ -41,7 +41,7 @@ Ask for at most one compatible task. The server performs eligibility and schedul
 
 Request: `capability_profile`, `available_resources`, `owner_policy_revision`, `supported_protocol_versions`, `supported_modules`.
 
-Response is either `{ "task": null, "retry_after_seconds": n }` or a task envelope with a unique attempt and lease expiry. The server must not lease work that violates current owner policy or device safety limits.
+Response is either `{ "task": null, "retry_after_seconds": n }` or a task envelope with a unique attempt and lease expiry. The server must not lease work that violates current owner policy or device safety limits. The first CPU module requires a fresh heartbeat no older than five minutes, Wi-Fi, charging, battery at least 40%, and thermal state `none` or `light`. Older Android versions that report thermal state as `unknown` remain telemetry-only until a safe temperature signal is available.
 
 ### POST /tasks/{task_id}/result
 
