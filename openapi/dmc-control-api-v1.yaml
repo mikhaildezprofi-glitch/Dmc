@@ -1,0 +1,278 @@
+openapi: 3.1.0
+info:
+  title: DMC Worker Control API
+  version: 1.0.0-draft
+  description: >
+    Draft worker-facing API for the Distributed Mobile Compute prototype.
+    This contract is not a production service or an SLA.
+servers:
+  - url: https://api.dmc.example/v1
+    description: Reserved example host; not deployed.
+security:
+  - DeviceBearerAuth: []
+paths:
+  /devices/enroll:
+    post:
+      operationId: enrollDevice
+      security: []
+      summary: Enroll a device using a one-time owner-issued code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enrollment_code, app_version, platform, capability_profile, owner_policy]
+              properties:
+                enrollment_code:
+                  type: string
+                  minLength: 12
+                  maxLength: 128
+                app_version:
+                  type: string
+                  maxLength: 64
+                platform:
+                  const: android
+                capability_profile:
+                  type: object
+                owner_policy:
+                  type: object
+      responses:
+        '201':
+          description: Device enrolled. Access token is returned only once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [device_id, access_token, token_expires_at, server_time]
+                properties:
+                  device_id: { type: string }
+                  access_token: { type: string, writeOnly: true }
+                  token_expires_at: { type: string, format: date-time }
+                  server_time: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /devices/heartbeat:
+    post:
+      operationId: heartbeat
+      summary: Send bounded device liveness and resource telemetry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [app_version, worker_state, capability_profile_version, available_resources, thermal_status, battery_percent, charging, network_class, observed_at]
+              properties:
+                app_version: { type: string, maxLength: 64 }
+                worker_state: { type: string, enum: [ready, busy, paused, constrained] }
+                capability_profile_version: { type: string, maxLength: 64 }
+                available_resources:
+                  type: object
+                  additionalProperties: false
+                  required: [memory_mb, cpu_slots]
+                  properties:
+                    memory_mb: { type: integer, minimum: 0, maximum: 32768 }
+                    cpu_slots: { type: integer, minimum: 0, maximum: 16 }
+                thermal_status: { type: string, enum: [none, light, moderate, severe, critical, unknown] }
+                battery_percent: { type: integer, minimum: 0, maximum: 100 }
+                charging: { type: boolean }
+                network_class: { type: string, enum: [wifi, cellular, offline, unknown] }
+                observed_at: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Heartbeat accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [server_time, poll_after_seconds, policy_revision, control_state]
+                properties:
+                  server_time: { type: string, format: date-time }
+                  poll_after_seconds: { type: integer, minimum: 5, maximum: 3600 }
+                  policy_revision: { type: string }
+                  control_state: { type: string, enum: [active, paused, revoked, quarantined] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /tasks/lease:
+    post:
+      operationId: leaseTask
+      summary: Request at most one task compatible with current device policy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [capability_profile, available_resources, owner_policy_revision, supported_protocol_versions, supported_modules]
+              properties:
+                capability_profile: { type: object }
+                available_resources: { type: object }
+                owner_policy_revision: { type: string }
+                supported_protocol_versions:
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  items: { type: integer, const: 1 }
+                supported_modules:
+                  type: array
+                  maxItems: 128
+                  items:
+                    type: object
+                    required: [module_id, module_version, module_digest]
+                    properties:
+                      module_id: { type: string }
+                      module_version: { type: string }
+                      module_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '200':
+          description: A task lease or an empty response when no task is available
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [task, retry_after_seconds]
+                    properties:
+                      task: { type: 'null' }
+                      retry_after_seconds: { type: integer, minimum: 5, maximum: 3600 }
+                  - type: object
+                    required: [task]
+                    properties:
+                      task:
+                        $ref: '../schemas/task-v1.schema.json'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /tasks/{task_id}/result:
+    post:
+      operationId: submitTaskResult
+      summary: Submit a result for the current attempt
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../schemas/result-v1.schema.json'
+      responses:
+        '202':
+          description: Result received for verification; not yet billable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted, verification_state, server_time]
+                properties:
+                  accepted: { type: boolean, const: true }
+                  verification_state: { type: string, enum: [pending, verifying] }
+                  server_time: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '410': { $ref: '#/components/responses/Gone' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+  /tasks/{task_id}/fail:
+    post:
+      operationId: reportTaskFailure
+      summary: Report a bounded task failure
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [attempt_id, failure_code]
+              properties:
+                attempt_id: { type: string, minLength: 16, maxLength: 128 }
+                failure_code:
+                  type: string
+                  enum: [INPUT_INVALID, MODULE_UNAVAILABLE, RESOURCE_LIMIT, THERMAL_LIMIT, CANCELLED, EXECUTION_ERROR, NETWORK_INTERRUPTED]
+      responses:
+        '202': { description: Failure report accepted for server-side policy handling }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /devices/pause:
+    post:
+      operationId: pauseDevice
+      summary: Pause new task leases and safely stop current work
+      responses:
+        '200': { description: Device pause acknowledged }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /devices/resume:
+    post:
+      operationId: resumeDevice
+      summary: Resume only when owner policy and device checks permit
+      responses:
+        '200': { description: Resume request accepted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+components:
+  securitySchemes:
+    DeviceBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+  parameters:
+    TaskId:
+      name: task_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, retryable, request_id]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            retryable: { type: boolean }
+            request_id: { type: string }
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing or invalid device credential
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Device or request is not permitted by policy
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: State conflict or duplicate attempt
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Gone:
+      description: Lease expired
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    PayloadTooLarge:
+      description: Request exceeds configured payload limits
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
