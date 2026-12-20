@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         content.addView(label("Узел вычислительной сети", primary, 25f, true).apply {
             setPadding(0, dp(8), 0, dp(6))
         })
-        content.addView(label("Тестовый клиент · версия 0.3.1", muted, 14f, false))
+        content.addView(label("Тестовый клиент · версия 0.3.2", muted, 14f, false))
         content.addView(sectionTitle("Состояние узла"))
         val stateCard = card()
         stateCard.addView(label("●  Локальный режим", accent, 17f, true))
@@ -122,7 +122,7 @@ class MainActivity : Activity() {
         content.addView(sectionTitle("Удалённый Worker · фоновый режим"))
         val remoteCard = card()
         remoteCard.addView(label(
-            "Получает задания с DMC-сервера в фоне. Работает только при Wi-Fi, подключённой зарядке, заряде от 40% и допустимой температуре. Запуск и остановка вручную.",
+            "Фоновая телеметрия восстанавливается WorkManager после перезапуска устройства и отправляется примерно раз в 15 минут по Wi-Fi. Вычислительная сессия запускается отдельно вручную и требует зарядку, заряд от 40% и допустимую температуру.",
             muted, 13f, false
         ))
         remoteCard.addView(actionButton("Запустить фоновый Worker") {

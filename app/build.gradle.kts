@@ -9,8 +9,8 @@ android {
         applicationId = "world.dmc.worker"
         minSdk = 28
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.3.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
@@ -20,4 +20,4 @@ android {
     kotlinOptions { jvmTarget = "17" }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {\n    implementation("androidx.work:work-runtime-ktx:2.10.0")\n    testImplementation("junit:junit:4.13.2")\n}
