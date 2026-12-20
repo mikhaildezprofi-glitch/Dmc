@@ -22,6 +22,26 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # Keep one stable TEST signing identity between CI builds.
+      # GitHub cache is not a production keystore; it can expire after inactivity.
+      - name: Restore stable debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: dmc-android-debug-signing-v1-${{ github.ref_name }}
+      - name: Create stable debug signing key when cache is empty
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=DMC Development,O=DMC,C=US"
+          fi
+          chmod 600 "$HOME/.android/debug.keystore"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
