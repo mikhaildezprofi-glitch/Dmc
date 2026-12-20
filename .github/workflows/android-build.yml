@@ -1,0 +1,30 @@
+name: DMC Android worker build
+on:
+  push:
+    branches: ["foundation/**", "feature/**"]
+  pull_request:
+    branches: ["main", "foundation/**", "feature/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dmc-android-build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build and test Android worker
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
