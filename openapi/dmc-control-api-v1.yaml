@@ -272,7 +272,7 @@ components:
       description: Lease expired
       content:
         application/json:
-          schema: { $ref: '#/components/responses/Error' }
+          schema: { $ref: '#/components/schemas/Error' }
     PayloadTooLarge:
       description: Request exceeds configured payload limits
       content:
