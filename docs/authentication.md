@@ -51,3 +51,14 @@ The result envelope carries `key_id` and a base64url-encoded signature. The serv
 ## Privacy and operational rules
 
 Do not collect hardware serial numbers, IMEI, advertising IDs, contacts, location or unrelated installed-app information. Use a random DMC device ID. Never include tokens, enrollment codes, private keys or raw sensitive payloads in telemetry.
+
+
+## Device recovery after reinstall
+
+A device enrollment response includes a high-entropy `recovery_code`. The server stores only its SHA-256 hash. The code is displayed once and must be stored outside the app.
+
+For devices enrolled before recovery support, an authenticated device can call `POST /v1/devices/recovery/rotate` to issue its first recovery code. The endpoint replaces any previous recovery code and returns the new code once.
+
+After reinstall, the app generates a fresh P-256 Android Keystore key and sends the recovery code plus the new public key to `POST /v1/devices/recover`. The server atomically rotates the device key, bearer-token hash, and recovery-code hash while retaining the original `device_id`. The old token and recovery code stop working. A recovery code is single-use; every successful recovery returns a replacement code.
+
+The recovery code is a bearer credential. Anyone who obtains it can take over the device identity. Never store it in the app's ordinary preferences, logs, source code, or chat history. Store it in a password manager or another secure location. Losing both the app installation and the recovery code means the device cannot be recovered automatically.
