@@ -125,7 +125,7 @@ def main() -> int:
 
     with OPENAPI.open("r", encoding="utf-8") as handle:
         openapi = yaml.safe_load(handle)
-    validate(openapi)
+    validate(openapi, base_uri=OPENAPI.as_uri())
     print(f"OK OpenAPI document: {OPENAPI.relative_to(ROOT)}")
 
     print("PASS: all DMC contract checks completed")
