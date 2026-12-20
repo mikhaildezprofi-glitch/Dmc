@@ -27,6 +27,9 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 class ServerConnectionActivity : Activity() {
+    companion object {
+        private const val DEFAULT_SERVER_URL = "https://dmc-control-plane.holy-sound-de98.workers.dev"
+    }
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var baseUrl: EditText
     private lateinit var code: EditText
@@ -58,10 +61,16 @@ class ServerConnectionActivity : Activity() {
         root.requestApplyInsets()
         content.addView(text("DMC · SERVER CONNECTION", 20, true))
         content.addView(text("Сквозной тест: Android → Cloudflare Worker → D1 → Android", 14, false))
+        // Ship with the DMC control-plane endpoint preconfigured.
+        // A previously saved custom URL always takes precedence.
+        val configuredUrl = prefs.getString("base_url", null) ?: DEFAULT_SERVER_URL
+        if (prefs.getString("base_url", null).isNullOrBlank()) {
+            prefs.edit().putString("base_url", configuredUrl).apply()
+        }
         baseUrl = EditText(this).apply {
-            hint = "https://dmc-control-plane.<account>.workers.dev"
+            hint = DEFAULT_SERVER_URL
             setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
-            setText(prefs.getString("base_url", "") ?: "")
+            setText(configuredUrl)
         }
         content.addView(baseUrl)
         code = EditText(this).apply { hint = "Одноразовый код регистрации"; setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY) }
@@ -248,7 +257,7 @@ class ServerConnectionActivity : Activity() {
                 val thermalState = thermal()
                 val proof = ResultProofSigner.sign(this, ResultProofPayload(
                     keyId, taskId, attemptId, moduleId, moduleVersion, inputHash, output.outputSha256,
-                    duration, 32, "0.3.3", thermalState, thermalState
+                    duration, 32, "0.3.4", thermalState, thermalState
                 ))
                 val result = JSONObject()
                     .put("protocol_version", 1).put("task_id", taskId).put("attempt_id", attemptId)
@@ -257,7 +266,7 @@ class ServerConnectionActivity : Activity() {
                     .put("output_inline_base64", Base64.encodeToString(output.outputBytes, Base64.NO_WRAP))
                     .put("output_sha256", output.outputSha256)
                     .put("execution", JSONObject().put("duration_ms", duration).put("peak_memory_mb", 32)
-                        .put("worker_runtime_version", "0.3.3")
+                        .put("worker_runtime_version", "0.3.4")
                         .put("thermal_status_at_start", thermalState).put("thermal_status_at_end", thermalState))
                     .put("worker_proof", JSONObject().put("key_id", keyId).put("signature", proof))
                 val accepted = DmcApiClient(url).submitResult(token, taskId, result)
