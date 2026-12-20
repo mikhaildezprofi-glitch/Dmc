@@ -169,6 +169,12 @@ export default {
         const body = await readJson(req);
         const supported = Array.isArray(body.supported_modules) && body.supported_modules.some((m: any) => m.module_id === "dmc.cpu.sha256" && m.module_version === "1.0.0");
         if (!supported) return fail("MODULE_NOT_SUPPORTED", "No compatible allow-listed module", 400);
+        // Recover abandoned leases before selecting new work. Android may kill the
+        // app or the phone may lose power after leasing; expired tasks must not stick.
+        await env.DB.prepare(`UPDATE tasks
+          SET status='queued', device_id=NULL, attempt_id=NULL, lease_expires_at=NULL
+          WHERE status='leased' AND lease_expires_at IS NOT NULL AND lease_expires_at<=?`)
+          .bind(now()).run();
         const task = await env.DB.prepare("SELECT * FROM tasks WHERE status='queued' ORDER BY issued_at LIMIT 1").first<any>();
         if (!task) return json({ task: null, retry_after_seconds: 15 });
         const attemptId = randomId("attempt"), expires = new Date(Date.now() + 60000).toISOString();

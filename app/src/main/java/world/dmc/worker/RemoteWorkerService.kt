@@ -37,12 +37,7 @@ class RemoteWorkerService : Service() {
             if (!running.get() || !busy.compareAndSet(false, true)) return
             executor.execute {
                 try {
-                    val gate = safetyGate()
-                    if (gate != null) {
-                        updateNotification("Пауза: $gate")
-                    } else {
-                        performPoll()
-                    }
+                    performPoll()
                 } catch (e: Exception) {
                     updateNotification("Ошибка: ${e.message ?: "сбой соединения"}")
                 } finally {
@@ -74,6 +69,10 @@ class RemoteWorkerService : Service() {
             ?: error("Сначала подключите DMC-сервер в приложении")
         val token = SecureTokenStore.load(this) ?: error("Токен устройства не найден. Повторите регистрацию")
         val keyId = prefs.getString("key_id", null) ?: error("Не найден key ID устройства")
+        if (!hasWifi()) {
+            updateNotification("Ожидание Wi-Fi · мобильная сеть не используется")
+            return
+        }
         val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) ?: 0
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
@@ -82,9 +81,14 @@ class RemoteWorkerService : Service() {
         val memory = ActivityManager.MemoryInfo()
         (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
         val api = DmcApiClient(url)
-        val heartbeat = api.heartbeat(token, "ready", percent, charging, thermal(), "wifi",
+        val heartbeat = api.heartbeat(token, "waiting_for_safe_conditions", percent, charging, thermal(), networkClass(),
             (memory.availMem / 1048576).toInt())
         pollSeconds = heartbeat.optInt("poll_after_seconds", 60).coerceIn(30, 300)
+        val gate = safetyGate()
+        if (gate != null) {
+            updateNotification("Телеметрия отправлена · вычисления на паузе: $gate")
+            return
+        }
         val lease = api.lease(token)
         val task = lease.optJSONObject("task")
         if (task == null) {
@@ -110,7 +114,7 @@ class RemoteWorkerService : Service() {
         val thermalEnd = thermal()
         val proof = ResultProofSigner.sign(this, ResultProofPayload(
             keyId, taskId, attemptId, moduleId, moduleVersion, inputHash, output.outputSha256,
-            duration, 32, "0.3.0", thermalStart, thermalEnd
+            duration, 32, "0.3.1", thermalStart, thermalEnd
         ))
         val result = JSONObject()
             .put("protocol_version", 1).put("task_id", taskId).put("attempt_id", attemptId)
@@ -119,7 +123,7 @@ class RemoteWorkerService : Service() {
             .put("output_inline_base64", Base64.encodeToString(output.outputBytes, Base64.NO_WRAP))
             .put("output_sha256", output.outputSha256)
             .put("execution", JSONObject().put("duration_ms", duration).put("peak_memory_mb", 32)
-                .put("worker_runtime_version", "0.3.0")
+                .put("worker_runtime_version", "0.3.1")
                 .put("thermal_status_at_start", thermalStart).put("thermal_status_at_end", thermalEnd))
             .put("worker_proof", JSONObject().put("key_id", keyId).put("signature", proof))
         val accepted = api.submitResult(token, taskId, result)

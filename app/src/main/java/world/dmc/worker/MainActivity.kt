@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         content.addView(label("Узел вычислительной сети", primary, 25f, true).apply {
             setPadding(0, dp(8), 0, dp(6))
         })
-        content.addView(label("Тестовый клиент · версия 0.3.0", muted, 14f, false))
+        content.addView(label("Тестовый клиент · версия 0.3.1", muted, 14f, false))
         content.addView(sectionTitle("Состояние узла"))
         val stateCard = card()
         stateCard.addView(label("●  Локальный режим", accent, 17f, true))
@@ -181,7 +181,7 @@ class MainActivity : Activity() {
         content.addView(policyCard)
 
         content.addView(label(
-            "Фоновое выполнение и автоматическое получение заданий пока не включены. Удалённые задания запускаются вручную и только при безопасных условиях питания, сети и температуры.",
+            "Фоновый Worker запускается вручную и затем автоматически отправляет heartbeat по Wi-Fi. Получение и выполнение заданий разрешено только при зарядке, заряде от 40%, нормальной температуре и достаточной памяти.",
             muted, 12f, false
         ).apply { setPadding(dp(2), dp(18), dp(2), 0) })
     }
