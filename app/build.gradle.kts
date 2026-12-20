@@ -6,12 +6,12 @@ android {
     namespace = "world.dmc.worker"
     compileSdk = 35
     defaultConfig {
-        // Side-by-side recovery build: do not replace the working legacy install.
+        // Separate package preserves the legacy installation and its encrypted token.
         applicationId = "world.dmc.worker.recovery"
         minSdk = 28
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.3.5"
+        versionCode = 9
+        versionName = "0.3.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
