@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dmc.invalid/schemas/task-v1.schema.json",
+  "title": "DMC Task Envelope v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "task_id",
+    "attempt_id",
+    "module_id",
+    "module_version",
+    "module_digest",
+    "input_sha256",
+    "requirements",
+    "limits",
+    "issued_at",
+    "lease_expires_at",
+    "nonce"
+  ],
+  "properties": {
+    "protocol_version": { "const": 1 },
+    "task_id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+$" },
+    "attempt_id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+$" },
+    "module_id": { "type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "module_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "module_digest": { "$ref": "#/$defs/sha256" },
+    "input_ref": { "type": "string", "maxLength": 512 },
+    "input_sha256": { "$ref": "#/$defs/sha256" },
+    "requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runtime", "min_memory_mb"],
+      "properties": {
+        "runtime": { "type": "string", "enum": ["dmc-cpu-v1", "dmc-ai-v1"] },
+        "min_memory_mb": { "type": "integer", "minimum": 64, "maximum": 32768 },
+        "min_cpu_cores": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "accelerator": { "type": "string", "enum": ["none", "gpu_optional", "gpu_required", "npu_optional", "npu_required"] }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_wall_time_seconds", "max_memory_mb", "max_input_bytes", "max_output_bytes"],
+      "properties": {
+        "max_wall_time_seconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
+        "max_memory_mb": { "type": "integer", "minimum": 64, "maximum": 32768 },
+        "max_input_bytes": { "type": "integer", "minimum": 0, "maximum": 104857600 },
+        "max_output_bytes": { "type": "integer", "minimum": 0, "maximum": 104857600 }
+      }
+    },
+    "issued_at": { "type": "string", "format": "date-time" },
+    "lease_expires_at": { "type": "string", "format": "date-time" },
+    "nonce": { "type": "string", "minLength": 22, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+$" }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  }
+}
