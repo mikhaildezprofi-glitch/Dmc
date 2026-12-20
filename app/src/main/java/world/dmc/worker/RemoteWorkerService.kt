@@ -169,6 +169,9 @@ class RemoteWorkerService : Service() {
         return null
     }
 
+    private fun hex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
     private fun thermal(): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "unknown"
         val value = (getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus
