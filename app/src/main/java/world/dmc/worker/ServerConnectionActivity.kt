@@ -177,7 +177,7 @@ class ServerConnectionActivity : Activity() {
         runOnUiThread {
             val field = TextView(this).apply {
                 text = value
-                textIsSelectable = true
+                setTextIsSelectable(true)
                 textSize = 16f
                 setTextColor(Color.WHITE)
                 setPadding(32, 24, 32, 24)
