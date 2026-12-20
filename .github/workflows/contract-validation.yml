@@ -53,3 +53,10 @@ jobs:
       - name: Dry-run bundle the Cloudflare Worker
         working-directory: server
         run: npx --yes wrangler@4.176.0 deploy --dry-run --outdir /tmp/dmc-worker-dry-run
+
+      - name: Preserve verified Worker bundle for controlled deployment
+        uses: actions/upload-artifact@v4
+        with:
+          name: dmc-worker-bundle-${{ github.sha }}
+          path: /tmp/dmc-worker-dry-run/
+          retention-days: 1
