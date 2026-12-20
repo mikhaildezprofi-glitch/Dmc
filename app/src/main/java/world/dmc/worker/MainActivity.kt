@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         content.addView(label("Узел вычислительной сети", primary, 25f, true).apply {
             setPadding(0, dp(8), 0, dp(6))
         })
-        content.addView(label("Тестовый клиент · версия 0.2.0", muted, 14f, false))
+        content.addView(label("Тестовый клиент · версия 0.3.0", muted, 14f, false))
         content.addView(sectionTitle("Состояние узла"))
         val stateCard = card()
         stateCard.addView(label("●  Локальный режим", accent, 17f, true))
@@ -118,6 +118,22 @@ class MainActivity : Activity() {
         content.addView(keyCard)
 
         content.addView(actionButton("Подключить DMC-сервер / сквозной тест") { startActivity(Intent(this, ServerConnectionActivity::class.java)) })
+
+        content.addView(sectionTitle("Удалённый Worker · фоновый режим"))
+        val remoteCard = card()
+        remoteCard.addView(label(
+            "Получает задания с DMC-сервера в фоне. Работает только при Wi-Fi, подключённой зарядке, заряде от 40% и допустимой температуре. Запуск и остановка вручную.",
+            muted, 13f, false
+        ))
+        remoteCard.addView(actionButton("Запустить фоновый Worker") {
+            val intent = Intent(this, RemoteWorkerService::class.java).setAction(RemoteWorkerService.ACTION_START)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+        })
+        remoteCard.addView(actionButton("Остановить фоновый Worker", secondary = true) {
+            stopService(Intent(this, RemoteWorkerService::class.java))
+        })
+        content.addView(remoteCard)
+
 
         content.addView(sectionTitle("Локальный вычислительный тест"))
         val computeCard = card()
