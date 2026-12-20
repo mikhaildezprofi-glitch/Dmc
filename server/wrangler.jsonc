@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "dmc-control-plane",
+  // Automatic deployments are restricted to this DMC foundation branch.
   "main": "worker/src/index.ts",
   "compatibility_date": "2026-12-20",
   "workers_dev": true,
