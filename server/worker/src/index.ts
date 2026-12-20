@@ -40,7 +40,7 @@ async function device(req: Request, env: Env) {
   const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!token) return null;
   const tokenHash = await hashText(token);
-  return await env.DB.prepare("SELECT device_id, key_id, public_key_b64, status, token_expires_at FROM devices WHERE token_hash = ?")
+  return await env.DB.prepare("SELECT device_id, key_id, public_key_b64, status, token_expires_at, last_seen, telemetry_json FROM devices WHERE token_hash = ?")
     .bind(tokenHash).first<any>();
 }
 function derToRaw(der: Uint8Array): Uint8Array {
@@ -207,6 +207,16 @@ export default {
         const body = await readJson(req);
         const supported = Array.isArray(body.supported_modules) && body.supported_modules.some((m: any) => m.module_id === "dmc.cpu.sha256" && m.module_version === "1.0.0");
         if (!supported) return fail("MODULE_NOT_SUPPORTED", "No compatible allow-listed module", 400);
+        // Defense in depth: require fresh, safe telemetry before leasing compute.
+        let telemetry: any = null;
+        try { telemetry = dev.telemetry_json ? JSON.parse(dev.telemetry_json) : null; } catch { telemetry = null; }
+        const telemetryFresh = !!dev.last_seen && (Date.now() - Date.parse(dev.last_seen)) <= 5 * 60 * 1000;
+        const safeTelemetry = telemetryFresh && telemetry &&
+          telemetry.charging === true &&
+          Number(telemetry.battery_percent) >= 40 &&
+          telemetry.network_class === "wifi" &&
+          ["none", "light"].includes(telemetry.thermal_status);
+        if (!safeTelemetry) return json({ task: null, retry_after_seconds: 60, deferred_reason: "DEVICE_SAFETY_GATE" });
         // Recover abandoned leases before selecting new work. Android may kill the
         // app or the phone may lose power after leasing; expired tasks must not stick.
         await env.DB.prepare(`UPDATE tasks
