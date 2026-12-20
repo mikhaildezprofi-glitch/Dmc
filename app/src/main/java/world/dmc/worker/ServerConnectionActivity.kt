@@ -32,10 +32,26 @@ class ServerConnectionActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32); setBackgroundColor(Color.rgb(15,19,28)) }
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(15,19,28))
+        }
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            val bars = insets.getInsets(
+                android.view.WindowInsets.Type.statusBars() or
+                    android.view.WindowInsets.Type.navigationBars()
+            )
+            view.setPadding(dp(16), bars.top + dp(8), dp(16), bars.bottom + dp(12))
+            insets
+        }
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(content); root.addView(scroll); setContentView(root)
+        scroll.addView(content)
+        root.addView(scroll)
+        setContentView(root)
+        root.requestApplyInsets()
         content.addView(text("DMC · SERVER CONNECTION", 20, true))
         content.addView(text("Сквозной тест: Android → Cloudflare Worker → D1 → Android", 14, false))
         baseUrl = EditText(this).apply {

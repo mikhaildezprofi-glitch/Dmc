@@ -67,22 +67,34 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(24), pad, dp(32))
+            setPadding(pad, dp(16), pad, dp(24))
         }
         scroll.addView(content)
         root.addView(scroll)
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            val bars = insets.getInsets(
+                android.view.WindowInsets.Type.statusBars() or
+                    android.view.WindowInsets.Type.navigationBars()
+            )
+            view.setPadding(0, bars.top, 0, bars.bottom)
+            insets
+        }
         setContentView(root)
+        root.requestApplyInsets()
 
         content.addView(label("DMC / MOBILE WORKER", accent, 12f, true))
         content.addView(label("Узел вычислительной сети", primary, 25f, true).apply {
             setPadding(0, dp(8), 0, dp(6))
         })
-        content.addView(label("Тестовый клиент · версия 0.1.0", muted, 14f, false))
+        content.addView(label("Тестовый клиент · версия 0.2.0", muted, 14f, false))
         content.addView(sectionTitle("Состояние узла"))
         val stateCard = card()
         stateCard.addView(label("●  Локальный режим", accent, 17f, true))
+        val registered = getSharedPreferences("dmc_server", MODE_PRIVATE)
+            .getString("device_id", null) != null
         stateCard.addView(label(
-            "Устройство ещё не зарегистрировано. Сервер и удалённые задания пока не подключены.",
+            if (registered) "Устройство зарегистрировано на DMC-сервере. Удалённые задания доступны при соблюдении условий безопасности."
+            else "Локальный режим. Подключите устройство к DMC-серверу для получения удалённых заданий.",
             muted, 14f, false
         ).apply { setPadding(0, dp(8), 0, 0) })
         content.addView(stateCard)
@@ -153,7 +165,7 @@ class MainActivity : Activity() {
         content.addView(policyCard)
 
         content.addView(label(
-            "Важно: это диагностическая сборка. Фоновое выполнение, регистрация на сервере, получение заданий и выплаты ещё не реализованы.",
+            "Фоновое выполнение и автоматическое получение заданий пока не включены. Удалённые задания запускаются вручную и только при безопасных условиях питания, сети и температуры.",
             muted, 12f, false
         ).apply { setPadding(dp(2), dp(18), dp(2), 0) })
     }
