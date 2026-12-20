@@ -182,6 +182,14 @@ class RemoteWorkerService : Service() {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
     }
 
+    // Android 15 limits dataSync foreground services to a finite runtime window.
+    // Stop cleanly when the platform reports that budget has expired.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        running.set(false)
+        handler.removeCallbacksAndMessages(null)
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         running.set(false)
         handler.removeCallbacksAndMessages(null)
