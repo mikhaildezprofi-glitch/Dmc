@@ -2,6 +2,7 @@ package world.dmc.worker
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,6 +24,18 @@ class ResultProofSignerTest {
         thermalStatusAtStart = "none",
         thermalStatusAtEnd = "light"
     )
+
+
+    @Test fun canonicalEncodingMatchesCrossLanguageGoldenVector() {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(ResultProofSigner.canonicalBytes(sample()))
+            .joinToString("") { "%02x".format(it) }
+
+        assertEquals(
+            "c9d3c3c5f24d9ea43dd20c3f21ff314159992898f0fe74c481eca347819eb6bd",
+            digest
+        )
+    }
 
     @Test fun canonicalEncodingIsDeterministic() {
         assertArrayEquals(
