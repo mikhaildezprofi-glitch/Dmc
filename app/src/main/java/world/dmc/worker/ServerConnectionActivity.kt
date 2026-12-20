@@ -115,6 +115,7 @@ class ServerConnectionActivity : Activity() {
                 SecureTokenStore.save(this, result.getString("access_token"))
                 prefs.edit().putString("device_id", result.getString("device_id"))
                     .putString("key_id", result.getString("key_id")).apply()
+                DmcHeartbeatScheduler.schedule(this)
                 runOnUiThread { code.setText("") }
                 report("✓ Регистрация успешна. Device ID: ${result.getString("device_id")}. Токен сохранён с AES-GCM ключом Android Keystore.")
             } catch (e: Exception) { report("Регистрация не удалась: ${e.message}") }

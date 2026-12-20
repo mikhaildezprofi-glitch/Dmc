@@ -51,6 +51,9 @@ class MainActivity : Activity() {
         refreshDeviceStatus()
         restoreIdentity()
         refreshRuntimeUi()
+        if (getSharedPreferences("dmc_server", MODE_PRIVATE).getString("device_id", null) != null) {
+            DmcHeartbeatScheduler.schedule(this)
+        }
     }
 
     override fun onResume() {
