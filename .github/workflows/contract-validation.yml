@@ -45,6 +45,9 @@ jobs:
       - name: Test independent result verifier
         run: python server/verifier/result_verifier.py
 
+      - name: Test D1 task migrations and retry scheduling
+        run: python scripts/test_task_migrations.py
+
       - name: Set up Node.js for Worker bundle validation
         uses: actions/setup-node@v4
         with:
