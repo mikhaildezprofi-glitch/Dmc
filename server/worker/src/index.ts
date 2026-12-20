@@ -196,6 +196,13 @@ export default {
           .bind(now(), JSON.stringify(body), dev.device_id).run();
         return json({ server_time: now(), poll_after_seconds: 15, policy_revision: "1", control_state: dev.status });
       }
+      if (method === "POST" && path === "/v1/devices/recovery/rotate") {
+        const recoveryCode = randomId("dmc-recover", 32);
+        await env.DB.prepare("UPDATE devices SET recovery_code_hash=? WHERE device_id=? AND status IN ('active','paused')")
+          .bind(await hashText(recoveryCode), dev.device_id).run();
+        return json({ recovery_code: recoveryCode, device_id: dev.device_id,
+          notice: "Store this code outside the app. It replaces any previous recovery code." });
+      }
       if (method === "POST" && path === "/v1/tasks/lease") {
         const body = await readJson(req);
         const supported = Array.isArray(body.supported_modules) && body.supported_modules.some((m: any) => m.module_id === "dmc.cpu.sha256" && m.module_version === "1.0.0");
