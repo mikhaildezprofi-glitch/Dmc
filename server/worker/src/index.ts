@@ -258,6 +258,11 @@ export default {
         // Recover abandoned leases before selecting new work. Android may kill the
         // app or the phone may lose power after leasing; expired tasks must not stick.
         const timestamp = now();
+        // Deadlines apply while queued as well as while a lease is active.
+        await env.DB.prepare(`UPDATE tasks SET status='expired', failure_code='DEADLINE_EXCEEDED',
+          completed_at=?, next_attempt_at=NULL
+          WHERE status='queued' AND deadline_at IS NOT NULL AND deadline_at<=?`)
+          .bind(timestamp,timestamp).run();
         // Expired leases consume an attempt. Retry only within the configured
         // attempt budget and deadline; otherwise move the task to terminal failure.
         await env.DB.prepare(`UPDATE tasks SET
