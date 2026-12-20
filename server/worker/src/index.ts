@@ -1,0 +1,215 @@
+export interface Env {
+  DB: D1Database;
+  DMC_ADMIN_TOKEN: string;
+  DEVICE_TOKEN_TTL_DAYS?: string;
+  TEST_MODE?: string;
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+  status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+});
+const now = () => new Date().toISOString();
+const randomId = (prefix: string, bytes = 18) => prefix + "_" + b64url(crypto.getRandomValues(new Uint8Array(bytes)));
+function b64url(bytes: Uint8Array): string {
+  let s = ""; for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+function fromB64(s: string): Uint8Array {
+  const normalized = s.replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+async function sha(bytes: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...digest].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+async function hashText(s: string): Promise<string> { return sha(new TextEncoder().encode(s)); }
+async function readJson(req: Request): Promise<any> {
+  if (Number(req.headers.get("content-length") || "0") > 1_500_000) throw new Error("PAYLOAD_TOO_LARGE");
+  return await req.json();
+}
+function fail(code: string, message: string, status: number, retryable = false) {
+  return json({ error: { code, message, retryable, request_id: randomId("req", 8) } }, status);
+}
+async function admin(req: Request, env: Env): Promise<boolean> {
+  const supplied = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  return !!env.DMC_ADMIN_TOKEN && supplied.length > 0 &&
+    await hashText(supplied) === await hashText(env.DMC_ADMIN_TOKEN);
+}
+async function device(req: Request, env: Env) {
+  const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!token) return null;
+  const tokenHash = await hashText(token);
+  return await env.DB.prepare("SELECT device_id, key_id, public_key_b64, status FROM devices WHERE token_hash = ?")
+    .bind(tokenHash).first<any>();
+}
+function derToRaw(der: Uint8Array): Uint8Array {
+  if (der.length < 8 || der[0] !== 0x30) throw new Error("BAD_SIGNATURE");
+  let p = 2;
+  if (der[1] & 0x80) p += (der[1] & 0x7f);
+  if (der[p++] !== 0x02) throw new Error("BAD_SIGNATURE");
+  const rLen = der[p++]; let r = der.slice(p, p + rLen); p += rLen;
+  if (der[p++] !== 0x02) throw new Error("BAD_SIGNATURE");
+  const sLen = der[p++]; let s = der.slice(p, p + sLen);
+  const trim = (v: Uint8Array) => v[0] === 0 ? v.slice(1) : v;
+  r = trim(r); s = trim(s);
+  const out = new Uint8Array(64);
+  out.set(r.slice(Math.max(0, r.length - 32)), 32 - Math.min(32, r.length));
+  out.set(s.slice(Math.max(0, s.length - 32)), 64 - Math.min(32, s.length));
+  return out;
+}
+function canonicalProof(p: any): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  const enc = new TextEncoder();
+  const push32 = (n: number) => { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, n, false); chunks.push(b); };
+  const push64 = (n: number) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigInt64(0, BigInt(n), false); chunks.push(b); };
+  const field = (s: string) => { const b = enc.encode(s); push32(b.length); chunks.push(b); };
+  chunks.push(enc.encode("DMC-RESULT-PROOF-V1")); push32(1);
+  ["key_id","task_id","attempt_id","module_id","module_version","input_sha256","output_sha256"].forEach(k => field(p[k]));
+  push64(p.duration_ms); push32(p.peak_memory_mb);
+  ["worker_runtime_version","thermal_status_at_start","thermal_status_at_end"].forEach(k => field(p[k]));
+  const size = chunks.reduce((n, b) => n + b.length, 0);
+  const out = new Uint8Array(size); let off = 0;
+  for (const b of chunks) { out.set(b, off); off += b.length; }
+  return out;
+}
+async function verifyResult(dev: any, task: any, body: any): Promise<boolean> {
+  const p = {
+    key_id: body.worker_proof?.key_id, task_id: body.task_id, attempt_id: body.attempt_id,
+    module_id: body.module_id, module_version: body.module_version,
+    input_sha256: body.input_sha256, output_sha256: body.output_sha256,
+    duration_ms: body.execution?.duration_ms, peak_memory_mb: body.execution?.peak_memory_mb,
+    worker_runtime_version: body.execution?.worker_runtime_version,
+    thermal_status_at_start: body.execution?.thermal_status_at_start || "unknown",
+    thermal_status_at_end: body.execution?.thermal_status_at_end || "unknown"
+  };
+  if (p.key_id !== dev.key_id || p.task_id !== task.task_id || p.attempt_id !== task.attempt_id ||
+      p.module_id !== "dmc.cpu.sha256" || p.module_version !== "1.0.0" ||
+      !/^[a-f0-9]{64}$/.test(p.input_sha256) || !/^[a-f0-9]{64}$/.test(p.output_sha256) ||
+      !Number.isInteger(p.duration_ms) || p.duration_ms < 0 || p.duration_ms > 3600000 ||
+      !Number.isInteger(p.peak_memory_mb) || p.peak_memory_mb < 0 || p.peak_memory_mb > 32768) return false;
+  const input = fromB64(task.input_b64);
+  const inputHash = await sha(input);
+  if (inputHash !== task.input_sha256 || p.input_sha256 !== inputHash) return false;
+  const expectedOutput = new TextEncoder().encode(inputHash);
+  const output = fromB64(body.output_inline_base64 || "");
+  if (output.length !== 64 || await sha(output) !== p.output_sha256 ||
+      new TextDecoder().decode(output) !== inputHash) return false;
+  const publicKey = await crypto.subtle.importKey("spki", fromB64(dev.public_key_b64),
+    { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, publicKey,
+    derToRaw(fromB64(body.worker_proof.signature)), canonicalProof(p));
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url), path = url.pathname, method = req.method;
+    if (method === "GET" && path === "/health") return json({ status: "ok", service: "dmc-control-plane", api_version: 1, server_time: now() });
+    if (method === "POST" && path === "/v1/admin/enrollment-codes") {
+      if (!await admin(req, env)) return fail("UNAUTHORIZED", "Admin credential required", 401);
+      const body = await readJson(req).catch(() => ({}));
+      const code = randomId("dmc-enroll", 24), expires = new Date(Date.now() + Math.min(86400, Math.max(300, Number(body.ttl_seconds) || 3600)) * 1000).toISOString();
+      await env.DB.prepare("INSERT INTO enrollment_codes(code_hash, expires_at, created_at) VALUES(?,?,?)")
+        .bind(await hashText(code), expires, now()).run();
+      return json({ enrollment_code: code, expires_at: expires }, 201);
+    }
+    if (method === "POST" && path === "/v1/admin/test-tasks") {
+      if (!await admin(req, env)) return fail("UNAUTHORIZED", "Admin credential required", 401);
+      const body = await readJson(req);
+      const input = new TextEncoder().encode(String(body.input_text ?? "DMC server-to-phone integration test"));
+      if (input.length > 1024) return fail("INPUT_TOO_LARGE", "Test input must be at most 1024 bytes", 413);
+      const taskId = randomId("task"), digest = await sha(input), issued = now();
+      const attemptPlaceholder = null;
+      await env.DB.prepare(`INSERT INTO tasks(task_id,status,input_b64,input_sha256,module_id,module_version,module_digest,requirements_json,limits_json,issued_at)
+        VALUES(?,'queued',?,?, 'dmc.cpu.sha256','1.0.0',? ,?,?,?)`)
+        .bind(taskId, btoa(String.fromCharCode(...input)), digest, await hashText("dmc.cpu.sha256@1.0.0"),
+          JSON.stringify({ runtime: "dmc-cpu-v1", min_memory_mb: 64 }),
+          JSON.stringify({ max_wall_time_seconds: 60, max_memory_mb: 128, max_input_bytes: 1024, max_output_bytes: 64 }), issued).run();
+      return json({ task_id: taskId, status: "queued", input_sha256: digest }, 201);
+    }
+    if (method === "POST" && path === "/v1/devices/enroll") {
+      const body = await readJson(req);
+      if (typeof body.enrollment_code !== "string" || typeof body.device_public_key_spki_base64 !== "string") return fail("INVALID_REQUEST", "Enrollment code and public key are required", 400);
+      let key: CryptoKey;
+      try { key = await crypto.subtle.importKey("spki", fromB64(body.device_public_key_spki_base64), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]); }
+      catch { return fail("INVALID_PUBLIC_KEY", "Public key must be a valid P-256 SPKI key", 400); }
+      void key;
+      const codeHash = await hashText(body.enrollment_code);
+      const code = await env.DB.prepare("SELECT code_hash, expires_at, used_at FROM enrollment_codes WHERE code_hash=?").bind(codeHash).first<any>();
+      if (!code || code.used_at || code.expires_at <= now()) return fail("ENROLLMENT_CODE_INVALID", "Enrollment code is invalid, expired or already used", 410);
+      await env.DB.prepare("UPDATE enrollment_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL").bind(now(), codeHash).run();
+      const claimed = await env.DB.prepare("SELECT used_at FROM enrollment_codes WHERE code_hash=?").bind(codeHash).first<any>();
+      if (!claimed?.used_at) return fail("ENROLLMENT_CODE_USED", "Enrollment code could not be claimed", 409);
+      const deviceId = randomId("dev"), keyId = randomId("key"), token = randomId("dmc", 32);
+      const ttlDays = Math.min(365, Math.max(1, Number(env.DEVICE_TOKEN_TTL_DAYS) || 30));
+      const expires = new Date(Date.now() + ttlDays * 86400000).toISOString();
+      await env.DB.prepare(`INSERT INTO devices(device_id,key_id,public_key_b64,token_hash,status,created_at,token_expires_at,owner_policy_json)
+        VALUES(?,?,?,?, 'active',?,?,?)`).bind(deviceId,keyId,body.device_public_key_spki_base64,await hashText(token),now(),expires,JSON.stringify(body.owner_policy || {})).run();
+      if (env.TEST_MODE === "true") {
+        const input = new TextEncoder().encode("DMC server-to-phone integration test");
+        await env.DB.prepare(`INSERT INTO tasks(task_id,status,input_b64,input_sha256,module_id,module_version,module_digest,requirements_json,limits_json,issued_at)
+          VALUES(?,'queued',?,?, 'dmc.cpu.sha256','1.0.0',? ,?,?,?)`)
+          .bind(randomId("task"),btoa(String.fromCharCode(...input)),await sha(input),await hashText("dmc.cpu.sha256@1.0.0"),
+            JSON.stringify({runtime:"dmc-cpu-v1",min_memory_mb:64}),
+            JSON.stringify({max_wall_time_seconds:60,max_memory_mb:128,max_input_bytes:1024,max_output_bytes:64}),now()).run();
+      }
+      return json({ device_id: deviceId, key_id: keyId, access_token: token, token_expires_at: expires, server_time: now() }, 201);
+    }
+    if (path.startsWith("/v1/") && path !== "/v1/devices/enroll") {
+      const dev = await device(req, env);
+      if (!dev) return fail("UNAUTHORIZED", "Valid device credential required", 401);
+      if (dev.status !== "active") return fail("DEVICE_NOT_ACTIVE", "Device is not active", 403);
+      if (method === "POST" && path === "/v1/devices/heartbeat") {
+        const body = await readJson(req);
+        await env.DB.prepare("UPDATE devices SET last_seen=?, telemetry_json=? WHERE device_id=?")
+          .bind(now(), JSON.stringify(body), dev.device_id).run();
+        return json({ server_time: now(), poll_after_seconds: 15, policy_revision: "1", control_state: "active" });
+      }
+      if (method === "POST" && path === "/v1/tasks/lease") {
+        const body = await readJson(req);
+        const supported = Array.isArray(body.supported_modules) && body.supported_modules.some((m: any) => m.module_id === "dmc.cpu.sha256" && m.module_version === "1.0.0");
+        if (!supported) return fail("MODULE_NOT_SUPPORTED", "No compatible allow-listed module", 400);
+        const task = await env.DB.prepare("SELECT * FROM tasks WHERE status='queued' ORDER BY issued_at LIMIT 1").first<any>();
+        if (!task) return json({ task: null, retry_after_seconds: 15 });
+        const attemptId = randomId("attempt"), expires = new Date(Date.now() + 60000).toISOString();
+        const update = await env.DB.prepare("UPDATE tasks SET status='leased', device_id=?, attempt_id=?, lease_expires_at=? WHERE task_id=? AND status='queued'")
+          .bind(dev.device_id, attemptId, expires, task.task_id).run();
+        if (!update.meta.changes) return json({ task: null, retry_after_seconds: 5 });
+        return json({ task: { protocol_version: 1, task_id: task.task_id, attempt_id: attemptId,
+          module_id: task.module_id, module_version: task.module_version, module_digest: task.module_digest,
+          input_sha256: task.input_sha256, input_inline_base64: task.input_b64,
+          requirements: JSON.parse(task.requirements_json), limits: JSON.parse(task.limits_json),
+          issued_at: task.issued_at, lease_expires_at: expires, nonce: randomId("nonce", 18) } });
+      }
+      const resultMatch = path.match(/^\/v1\/tasks\/([A-Za-z0-9_-]+)\/result$/);
+      if (method === "POST" && resultMatch) {
+        const body = await readJson(req);
+        const task = await env.DB.prepare("SELECT * FROM tasks WHERE task_id=? AND device_id=? AND attempt_id=?")
+          .bind(resultMatch[1],dev.device_id,body.attempt_id).first<any>();
+        if (!task || task.status !== "leased" || task.lease_expires_at <= now()) return fail("LEASE_EXPIRED", "Task lease is invalid or expired", 410);
+        let verified = false;
+        try { verified = await verifyResult(dev,task,body); } catch { verified = false; }
+        if (!verified) return fail("RESULT_VERIFICATION_FAILED", "Result signature or deterministic output verification failed", 400);
+        await env.DB.prepare("UPDATE tasks SET status='verified', result_json=?, completed_at=? WHERE task_id=? AND status='leased'")
+          .bind(JSON.stringify({ output_sha256: body.output_sha256, duration_ms: body.execution.duration_ms }),now(),task.task_id).run();
+        return json({ accepted: true, verification_state: "verified", server_time: now() }, 202);
+      }
+      const failMatch = path.match(/^\/v1\/tasks\/([A-Za-z0-9_-]+)\/fail$/);
+      if (method === "POST" && failMatch) {
+        const body = await readJson(req);
+        await env.DB.prepare("UPDATE tasks SET status='failed', failure_code=? WHERE task_id=? AND device_id=? AND attempt_id=? AND status='leased'")
+          .bind(String(body.failure_code || "EXECUTION_ERROR").slice(0,48),failMatch[1],dev.device_id,body.attempt_id).run();
+        return json({ accepted: true, server_time: now() }, 202);
+      }
+      if (method === "POST" && path === "/v1/devices/pause") {
+        await env.DB.prepare("UPDATE devices SET status='paused' WHERE device_id=?").bind(dev.device_id).run();
+        return json({ state: "paused", server_time: now() });
+      }
+      if (method === "POST" && path === "/v1/devices/resume") {
+        await env.DB.prepare("UPDATE devices SET status='active' WHERE device_id=?").bind(dev.device_id).run();
+        return json({ state: "active", server_time: now() });
+      }
+    }
+    return fail("NOT_FOUND", "Route not found", 404);
+  }
+};

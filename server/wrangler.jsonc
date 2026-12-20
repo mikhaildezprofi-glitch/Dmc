@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dmc-control-plane",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-20",
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dmc-control-plane",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "DEVICE_TOKEN_TTL_DAYS": "30",
+    "TEST_MODE": "true"
+  }
+}
