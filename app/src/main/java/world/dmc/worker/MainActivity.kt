@@ -1,6 +1,7 @@
 package world.dmc.worker
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,6 +10,11 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.PowerManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.StatFs
 import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
@@ -132,12 +138,61 @@ class MainActivity : Activity() {
         val tempTenths = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
         val temp = if (tempTenths >= 0) String.format("%.1f°C", tempTenths / 10f) else "н/д"
         val batteryText = if (percent >= 0) "$percent%" else "н/д"
+        val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memory = ActivityManager.MemoryInfo().also { activityManager.getMemoryInfo(it) }
+        val totalRam = formatBytes(memory.totalMem)
+        val availableRam = formatBytes(memory.availMem)
+        val stat = StatFs(Environment.getDataDirectory().absolutePath)
+        val freeStorage = formatBytes(stat.availableBytes)
+        val totalStorage = formatBytes(stat.totalBytes)
+        val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val capabilities = connectivity.activeNetwork?.let { connectivity.getNetworkCapabilities(it) }
+        val wifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val validated = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val networkText = when {
+            capabilities == null -> "нет активной сети"
+            wifi && validated -> "Wi-Fi · интернет доступен"
+            wifi -> "Wi-Fi · интернет не подтверждён"
+            validated -> "мобильная / другая сеть · интернет доступен"
+            else -> "сеть без подтверждённого интернета"
+        }
+        val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            when (power.currentThermalStatus) {
+                PowerManager.THERMAL_STATUS_NONE -> "норма"
+                PowerManager.THERMAL_STATUS_LIGHT -> "лёгкий нагрев"
+                PowerManager.THERMAL_STATUS_MODERATE -> "умеренный нагрев"
+                PowerManager.THERMAL_STATUS_SEVERE -> "сильный нагрев"
+                PowerManager.THERMAL_STATUS_CRITICAL -> "критический нагрев"
+                PowerManager.THERMAL_STATUS_EMERGENCY -> "аварийный нагрев"
+                PowerManager.THERMAL_STATUS_SHUTDOWN -> "система готовится к выключению"
+                else -> "н/д"
+            }
+        } else "не поддерживается API"
+        val abis = Build.SUPPORTED_ABIS.joinToString(", ")
         deviceStatus.text = "Модель: ${Build.MANUFACTURER} ${Build.MODEL}\n" +
             "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+            "CPU ABI: $abis\n" +
+            "RAM: $availableRam свободно / $totalRam всего\n" +
+            "Хранилище: $freeStorage свободно / $totalStorage всего\n" +
+            "Сеть: $networkText\n" +
             "Батарея: $batteryText\n" +
             "Зарядка: ${if (charging) "подключена" else "не подключена"}\n" +
             "Температура батареи: $temp\n" +
-            "Режим вычислений: ${if (charging && percent >= 40) "условия питания подходят" else "ожидание подходящих условий"}"
+            "Термосостояние Android: $thermal\n" +
+            "Режим вычислений: ${if (charging && percent >= 40 && thermal in listOf("норма", "лёгкий нагрев")) "условия питания подходят" else "ожидание безопасных условий"}"
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        if (bytes < 0) return "н/д"
+        val units = arrayOf("Б", "КБ", "МБ", "ГБ", "ТБ")
+        var value = bytes.toDouble()
+        var unit = 0
+        while (value >= 1024 && unit < units.lastIndex) {
+            value /= 1024
+            unit++
+        }
+        return String.format("%.1f %s", value, units[unit])
     }
 
     private fun restoreIdentity() {
