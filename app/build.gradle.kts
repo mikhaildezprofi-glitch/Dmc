@@ -20,4 +20,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
-dependencies {\n    implementation("androidx.work:work-runtime-ktx:2.10.0")\n    testImplementation("junit:junit:4.13.2")\n}
+dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    testImplementation("junit:junit:4.13.2")
+}
