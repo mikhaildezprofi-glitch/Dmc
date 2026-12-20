@@ -26,6 +26,7 @@
     "module_version": { "type": "string", "minLength": 1, "maxLength": 64 },
     "module_digest": { "$ref": "#/$defs/sha256" },
     "input_ref": { "type": "string", "maxLength": 512 },
+    "input_inline_base64": { "type": "string", "maxLength": 1398104, "description": "Bounded inline input for small protocol tests; production payloads use input_ref." },
     "input_sha256": { "$ref": "#/$defs/sha256" },
     "requirements": {
       "type": "object",

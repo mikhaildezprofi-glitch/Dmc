@@ -40,7 +40,7 @@ async function device(req: Request, env: Env) {
   const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!token) return null;
   const tokenHash = await hashText(token);
-  return await env.DB.prepare("SELECT device_id, key_id, public_key_b64, status FROM devices WHERE token_hash = ?")
+  return await env.DB.prepare("SELECT device_id, key_id, public_key_b64, status, token_expires_at FROM devices WHERE token_hash = ?")
     .bind(tokenHash).first<any>();
 }
 function derToRaw(der: Uint8Array): Uint8Array {
@@ -137,9 +137,8 @@ export default {
       const codeHash = await hashText(body.enrollment_code);
       const code = await env.DB.prepare("SELECT code_hash, expires_at, used_at FROM enrollment_codes WHERE code_hash=?").bind(codeHash).first<any>();
       if (!code || code.used_at || code.expires_at <= now()) return fail("ENROLLMENT_CODE_INVALID", "Enrollment code is invalid, expired or already used", 410);
-      await env.DB.prepare("UPDATE enrollment_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL").bind(now(), codeHash).run();
-      const claimed = await env.DB.prepare("SELECT used_at FROM enrollment_codes WHERE code_hash=?").bind(codeHash).first<any>();
-      if (!claimed?.used_at) return fail("ENROLLMENT_CODE_USED", "Enrollment code could not be claimed", 409);
+      const claim = await env.DB.prepare("UPDATE enrollment_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>?").bind(now(), codeHash, now()).run();
+      if (!claim.meta.changes) return fail("ENROLLMENT_CODE_USED", "Enrollment code was already consumed", 409);
       const deviceId = randomId("dev"), keyId = randomId("key"), token = randomId("dmc", 32);
       const ttlDays = Math.min(365, Math.max(1, Number(env.DEVICE_TOKEN_TTL_DAYS) || 30));
       const expires = new Date(Date.now() + ttlDays * 86400000).toISOString();
@@ -158,12 +157,13 @@ export default {
     if (path.startsWith("/v1/") && path !== "/v1/devices/enroll") {
       const dev = await device(req, env);
       if (!dev) return fail("UNAUTHORIZED", "Valid device credential required", 401);
-      if (dev.status !== "active") return fail("DEVICE_NOT_ACTIVE", "Device is not active", 403);
+      if (dev.token_expires_at <= now()) return fail("TOKEN_EXPIRED", "Device token has expired", 401);
+      if (dev.status !== "active" && !(method === "POST" && path === "/v1/devices/resume" && dev.status === "paused")) return fail("DEVICE_NOT_ACTIVE", "Device is not active", 403);
       if (method === "POST" && path === "/v1/devices/heartbeat") {
         const body = await readJson(req);
         await env.DB.prepare("UPDATE devices SET last_seen=?, telemetry_json=? WHERE device_id=?")
           .bind(now(), JSON.stringify(body), dev.device_id).run();
-        return json({ server_time: now(), poll_after_seconds: 15, policy_revision: "1", control_state: "active" });
+        return json({ server_time: now(), poll_after_seconds: 15, policy_revision: "1", control_state: dev.status });
       }
       if (method === "POST" && path === "/v1/tasks/lease") {
         const body = await readJson(req);

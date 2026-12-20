@@ -6,7 +6,7 @@ This is a test-only Cloudflare Worker + D1 control plane. It handles device enro
 
 1. Create a D1 database named `dmc-control-plane` in the Cloudflare dashboard.
 2. Copy its database ID into `server/wrangler.jsonc`, replacing `REPLACE_WITH_D1_DATABASE_ID`.
-3. In the repository settings, add Actions secrets `CLOUDFLARE_API_TOKEN` (Worker Scripts + D1 edit permissions) and `CLOUDFLARE_ACCOUNT_ID`.
+3. In the repository settings, add Actions secrets `CLOUDFLARE_API_TOKEN` (Worker Scripts + D1 edit permissions), `CLOUDFLARE_ACCOUNT_ID`, and a new random `DMC_ADMIN_TOKEN` dedicated to this DMC server.
 4. Add Worker secret `DMC_ADMIN_TOKEN` using Wrangler: `npx wrangler secret put DMC_ADMIN_TOKEN` from the `server` directory.
 5. Run the deploy workflow. The Worker URL will be `https://dmc-control-plane.<your-account-subdomain>.workers.dev`.
 

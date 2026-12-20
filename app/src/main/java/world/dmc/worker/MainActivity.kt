@@ -105,6 +105,8 @@ class MainActivity : Activity() {
         keyCard.addView(actionButton("Скопировать публичный ключ", secondary = true) { copyPublicKey() })
         content.addView(keyCard)
 
+        content.addView(actionButton("Подключить DMC-сервер / сквозной тест") { startActivity(Intent(this, ServerConnectionActivity::class.java)) })
+
         content.addView(sectionTitle("Локальный вычислительный тест"))
         val computeCard = card()
         computeCard.addView(label("Модуль dmc.cpu.sha256 · v1.0.0", primary, 15f, true))
