@@ -16,11 +16,12 @@ Do not reuse tokens from other projects. Do not store credentials in source file
 1. Confirm the target branch is `foundation/dmc-protocol-v1`.
 2. Review the contract-validation and Android-build workflows.
 3. Run the manual `Deploy DMC control plane` workflow.
-4. Confirm D1 migrations completed before Worker deployment.
+4. Confirm D1 migrations completed before Worker deployment. The manual workflow applies all pending migrations remotely before publishing the Worker.
 5. Verify `GET /health`, then perform read-only API checks.
 6. Do not enqueue production/customer work until result verification and operational monitoring are validated.
 
 ## Current and pending safety configuration
+- Migration `0003_bounded_task_retries.sql` is required before the matching Worker source is deployed. It adds bounded attempt counts, optional deadlines, retry timestamps and priority. The manual deployment workflow applies it before Worker deployment; do not deploy the new source separately against the old schema.
 
 - `TEST_MODE=false` is active in the live Worker and configured in `server/wrangler.jsonc`.
 - The repository now contains stricter device-lease checks: heartbeat no older than five minutes, Wi-Fi, charging, battery >=40%, and thermal state `none` or `light`.
