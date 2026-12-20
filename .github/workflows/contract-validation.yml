@@ -41,3 +41,6 @@ jobs:
 
       - name: Validate DMC contracts
         run: python scripts/validate_contracts.py
+
+      - name: Test independent result verifier
+        run: python server/verifier/result_verifier.py
