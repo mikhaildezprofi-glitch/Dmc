@@ -6,9 +6,9 @@ Base path: `/v1`
 Transport: HTTPS only. Request and response bodies use UTF-8 JSON unless an endpoint explicitly streams a bounded binary payload.
 
 ## Authentication
-
 - Enrollment uses a one-time enrollment code created by the account owner. Codes are short-lived, single-use and stored hashed server-side.
-- Successful enrollment returns a device identifier and a device-scoped access token. The token is shown once, stored using Android Keystore-backed protection where supported, and never logged.
+- Before enrollment, the worker creates an ECDSA P-256 signing key in Android Keystore. It sends only the public key as Base64-encoded X.509 SubjectPublicKeyInfo DER (`device_public_key_spki_base64`). The private key never leaves the device.
+- Successful enrollment returns a device identifier, server-assigned key ID and a device-scoped access token. The token is shown once, stored using Android Keystore-backed protection where supported, and never logged.
 - All subsequent device endpoints require `Authorization: Bearer <device-token>`.
 - Tokens are revocable and scoped to one device. The server stores only a verifier/hash where practical.
 - Customer API credentials are separate from worker credentials and are not part of this worker API.
@@ -19,11 +19,11 @@ Transport: HTTPS only. Request and response bodies use UTF-8 JSON unless an endp
 
 Enroll a device using a one-time code.
 
-Request fields: `enrollment_code`, `app_version`, `platform`, `capability_profile`, `owner_policy`.
+Request fields: `enrollment_code`, `app_version`, `platform`, `device_public_key_spki_base64`, `capability_profile`, `owner_policy`.
 
-Response: `device_id`, `access_token`, `token_expires_at`, `server_time`.
+Response: `device_id`, `key_id`, `access_token`, `token_expires_at`, `server_time`.
 
-The endpoint must rate-limit attempts, consume the code atomically, and reject duplicate enrollment unless the owner explicitly re-enrolls.
+The endpoint must validate the public key as P-256 SPKI, rate-limit attempts, consume the code atomically, and reject duplicate enrollment unless the owner explicitly re-enrolls.
 
 ### POST /devices/heartbeat
 
@@ -83,7 +83,6 @@ Revoke the device credential and terminate outstanding leases. This operation mu
 Error codes are stable machine identifiers. Messages are safe for display and must not expose secrets or internal stack traces.
 
 ## HTTP semantics
-
 - `400`: malformed or invalid request.
 - `401`: missing/invalid credential.
 - `403`: authenticated but policy/permission denied.
