@@ -23,6 +23,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(15, 19, 28)
@@ -34,6 +36,13 @@ class MainActivity : Activity() {
     private lateinit var publicKeyValue: TextView
     private lateinit var deviceStatus: TextView
     private lateinit var computeStatus: TextView
+    private lateinit var runtimeStatus: TextView
+    private lateinit var queueStatus: TextView
+    private lateinit var historyStatus: TextView
+    private lateinit var runtimeControls: LinearLayout
+    private val runtime = LocalWorkerRuntime()
+    private val executor = Executors.newSingleThreadExecutor()
+    private val executionInProgress = AtomicBoolean(false)
     private var publicKey: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,6 +50,7 @@ class MainActivity : Activity() {
         render()
         refreshDeviceStatus()
         restoreIdentity()
+        refreshRuntimeUi()
     }
 
     override fun onResume() {
@@ -107,6 +117,25 @@ class MainActivity : Activity() {
         computeCard.addView(computeStatus.apply { setPadding(0, dp(10), 0, 0) })
         content.addView(computeCard)
 
+        content.addView(sectionTitle("Локальный Worker Runtime"))
+        val runtimeCard = card()
+        runtimeStatus = label("Остановлен", accent, 16f, true)
+        queueStatus = label("Очередь: 0 заданий", muted, 13f, false)
+        historyStatus = label("История: пока пусто", muted, 12f, false)
+        runtimeCard.addView(runtimeStatus)
+        runtimeCard.addView(queueStatus.apply { setPadding(0, dp(8), 0, 0) })
+        runtimeControls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        runtimeControls.addView(actionButton("Добавить тестовое задание") { enqueueDemoTask() })
+        runtimeControls.addView(actionButton("Запустить Worker") { startLocalWorker() })
+        runtimeControls.addView(actionButton("Пауза") { pauseLocalWorker() }, 0)
+        runtimeControls.addView(actionButton("Остановить и очистить очередь") { stopLocalWorker() }, 0)
+        runtimeCard.addView(runtimeControls)
+        runtimeCard.addView(historyStatus.apply { setPadding(0, dp(10), 0, 0) })
+        content.addView(runtimeCard)
+
         content.addView(sectionTitle("Политика безопасности"))
         val policyCard = card()
         listOf(
@@ -125,6 +154,113 @@ class MainActivity : Activity() {
             "Важно: это диагностическая сборка. Фоновое выполнение, регистрация на сервере, получение заданий и выплаты ещё не реализованы.",
             muted, 12f, false
         ).apply { setPadding(dp(2), dp(18), dp(2), 0) })
+    }
+
+    private fun enqueueDemoTask() {
+        val input = "DMC local worker task".toByteArray(Charsets.UTF_8)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(input)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        runtime.enqueue(input, digest)
+        refreshRuntimeUi()
+        if (runtime.state == LocalWorkerState.RUNNING) executeNextTask()
+    }
+
+    private fun startLocalWorker() {
+        val gate = localExecutionGate()
+        if (gate != null) {
+            runtimeStatus.text = "Ожидание: $gate"
+            return
+        }
+        runtime.start()
+        refreshRuntimeUi()
+        executeNextTask()
+    }
+
+    private fun pauseLocalWorker() {
+        runtime.pause()
+        refreshRuntimeUi()
+    }
+
+    private fun stopLocalWorker() {
+        runtime.stop(clearQueue = true)
+        refreshRuntimeUi()
+    }
+
+    private fun localExecutionGate(): String? {
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val percent = if (level >= 0 && scale > 0) level * 100 / scale else -1
+        val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        if (plugged == 0) return "подключите зарядку"
+        if (percent < 40) return "заряд ниже 40%"
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) return "требуется Wi-Fi"
+        val memory = ActivityManager.MemoryInfo()
+        (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+        if (memory.lowMemory) return "Android сообщает о нехватке памяти"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) return "устройство перегрето"
+        }
+        return null
+    }
+
+    private fun executeNextTask() {
+        if (runtime.state != LocalWorkerState.RUNNING || !executionInProgress.compareAndSet(false, true)) return
+        val gate = localExecutionGate()
+        if (gate != null) {
+            runtime.pause()
+            runOnUiThread {
+                runtimeStatus.text = "Пауза: $gate"
+                refreshRuntimeUi()
+            }
+            executionInProgress.set(false)
+            return
+        }
+        val task = runtime.claimNext()
+        if (task == null) {
+            executionInProgress.set(false)
+            refreshRuntimeUi()
+            return
+        }
+        executor.execute {
+            val started = System.currentTimeMillis()
+            try {
+                val result = CpuSha256Module.execute(task.input, task.expectedInputSha256)
+                val duration = System.currentTimeMillis() - started
+                runtime.complete(task.id, result.outputSha256, duration)
+            } catch (error: Exception) {
+                runtime.fail(task.id, error.message ?: error.javaClass.simpleName)
+            } finally {
+                executionInProgress.set(false)
+                runOnUiThread {
+                    refreshRuntimeUi()
+                    if (runtime.state == LocalWorkerState.RUNNING && runtime.pendingCount() > 0) executeNextTask()
+                }
+            }
+        }
+        refreshRuntimeUi()
+    }
+
+    private fun refreshRuntimeUi() {
+        if (!::runtimeStatus.isInitialized) return
+        runtimeStatus.text = when (runtime.state) {
+            LocalWorkerState.STOPPED -> "● STOPPED"
+            LocalWorkerState.READY -> "● READY"
+            LocalWorkerState.RUNNING -> "● RUNNING"
+            LocalWorkerState.PAUSED -> "Ⅱ PAUSED"
+        }
+        queueStatus.text = "Очередь: ${runtime.pendingCount()} · Выполняется: ${if (executionInProgress.get()) 1 else 0}"
+        historyStatus.text = runtime.history().takeLast(5).asReversed().joinToString("\\n") {
+            "${it.taskId}: ${it.status} · ${it.durationMs} мс"
+        }.ifBlank { "История: пока пусто" }
+    }
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        super.onDestroy()
     }
 
     private fun refreshDeviceStatus() {
