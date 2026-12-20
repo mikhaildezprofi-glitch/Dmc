@@ -31,6 +31,22 @@ async function readJson(req: Request): Promise<any> {
 function fail(code: string, message: string, status: number, retryable = false) {
   return json({ error: { code, message, retryable, request_id: randomId("req", 8) } }, status);
 }
+function validateHeartbeat(body: any): string | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return "INVALID_TELEMETRY";
+  if (typeof body.app_version !== "string" || body.app_version.length > 32) return "INVALID_APP_VERSION";
+  if (typeof body.worker_state !== "string" || body.worker_state.length > 64) return "INVALID_WORKER_STATE";
+  if (body.capability_profile_version !== "1") return "INVALID_CAPABILITY_PROFILE";
+  const resources = body.available_resources;
+  if (!resources || !Number.isInteger(resources.memory_mb) || resources.memory_mb < 0 || resources.memory_mb > 1048576 ||
+      !Number.isInteger(resources.cpu_slots) || resources.cpu_slots < 0 || resources.cpu_slots > 64) return "INVALID_RESOURCES";
+  if (!["none", "light", "moderate", "severe", "critical", "unknown"].includes(body.thermal_status)) return "INVALID_THERMAL_STATUS";
+  if (!Number.isInteger(body.battery_percent) || body.battery_percent < 0 || body.battery_percent > 100) return "INVALID_BATTERY";
+  if (typeof body.charging !== "boolean") return "INVALID_CHARGING_STATE";
+  if (!["wifi", "cellular", "offline", "unknown"].includes(body.network_class)) return "INVALID_NETWORK_CLASS";
+  if (typeof body.observed_at !== "string" || !Number.isFinite(Date.parse(body.observed_at)) ||
+      Date.parse(body.observed_at) > Date.now() + 5 * 60 * 1000) return "INVALID_OBSERVED_AT";
+  return null;
+}
 async function admin(req: Request, env: Env): Promise<boolean> {
   const supplied = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   return !!env.DMC_ADMIN_TOKEN && supplied.length > 0 &&
@@ -192,9 +208,31 @@ export default {
       if (dev.status !== "active" && !(method === "POST" && path === "/v1/devices/resume" && dev.status === "paused")) return fail("DEVICE_NOT_ACTIVE", "Device is not active", 403);
       if (method === "POST" && path === "/v1/devices/heartbeat") {
         const body = await readJson(req);
-        await env.DB.prepare("UPDATE devices SET last_seen=?, telemetry_json=? WHERE device_id=?")
-          .bind(now(), JSON.stringify(body), dev.device_id).run();
-        return json({ server_time: now(), poll_after_seconds: 15, policy_revision: "1", control_state: dev.status });
+        const invalid = validateHeartbeat(body);
+        if (invalid) return fail(invalid, "Heartbeat telemetry does not match the DMC v1 contract", 400);
+        const telemetry = {
+          app_version: body.app_version,
+          worker_state: body.worker_state,
+          capability_profile_version: body.capability_profile_version,
+          available_resources: { memory_mb: body.available_resources.memory_mb, cpu_slots: body.available_resources.cpu_slots },
+          thermal_status: body.thermal_status,
+          battery_percent: body.battery_percent,
+          charging: body.charging,
+          network_class: body.network_class,
+          observed_at: body.observed_at
+        };
+        const timestamp = now();
+        const throttleBefore = new Date(Date.now() - 60_000).toISOString();
+        const encoded = JSON.stringify(telemetry);
+        await env.DB.prepare(`UPDATE devices SET last_seen=?, telemetry_json=?
+          WHERE device_id=? AND (
+            last_seen IS NULL OR last_seen<=? OR
+            json_extract(telemetry_json,'$.charging') IS NOT json_extract(?, '$.charging') OR
+            CAST(json_extract(telemetry_json,'$.battery_percent')>=40 AS INTEGER) IS NOT CAST(json_extract(?, '$.battery_percent')>=40 AS INTEGER) OR
+            json_extract(telemetry_json,'$.network_class') IS NOT json_extract(?, '$.network_class') OR
+            json_extract(telemetry_json,'$.thermal_status') IS NOT json_extract(?, '$.thermal_status')
+          )`).bind(timestamp, encoded, dev.device_id, throttleBefore, encoded, encoded, encoded, encoded).run();
+        return json({ server_time: timestamp, poll_after_seconds: 60, policy_revision: "1", control_state: dev.status });
       }
       if (method === "POST" && path === "/v1/devices/recovery/rotate") {
         const recoveryCode = randomId("dmc-recover", 32);
@@ -244,15 +282,17 @@ export default {
         let verified = false;
         try { verified = await verifyResult(dev,task,body); } catch { verified = false; }
         if (!verified) return fail("RESULT_VERIFICATION_FAILED", "Result signature or deterministic output verification failed", 400);
-        await env.DB.prepare("UPDATE tasks SET status='verified', result_json=?, completed_at=? WHERE task_id=? AND status='leased'")
-          .bind(JSON.stringify({ output_sha256: body.output_sha256, duration_ms: body.execution.duration_ms }),now(),task.task_id).run();
+        const finalized = await env.DB.prepare("UPDATE tasks SET status='verified', result_json=?, completed_at=? WHERE task_id=? AND status='leased' AND device_id=? AND attempt_id=?")
+          .bind(JSON.stringify({ output_sha256: body.output_sha256, duration_ms: body.execution.duration_ms }),now(),task.task_id,dev.device_id,body.attempt_id).run();
+        if (!finalized.meta.changes) return fail("TASK_STATE_CONFLICT", "Task was already finalized or reassigned", 409);
         return json({ accepted: true, verification_state: "verified", server_time: now() }, 202);
       }
       const failMatch = path.match(/^\/v1\/tasks\/([A-Za-z0-9_-]+)\/fail$/);
       if (method === "POST" && failMatch) {
         const body = await readJson(req);
-        await env.DB.prepare("UPDATE tasks SET status='failed', failure_code=? WHERE task_id=? AND device_id=? AND attempt_id=? AND status='leased'")
-          .bind(String(body.failure_code || "EXECUTION_ERROR").slice(0,48),failMatch[1],dev.device_id,body.attempt_id).run();
+        const failed = await env.DB.prepare("UPDATE tasks SET status='failed', failure_code=?, completed_at=? WHERE task_id=? AND device_id=? AND attempt_id=? AND status='leased' AND lease_expires_at>?")
+          .bind(String(body.failure_code || "EXECUTION_ERROR").slice(0,48),now(),failMatch[1],dev.device_id,body.attempt_id,now()).run();
+        if (!failed.meta.changes) return fail("TASK_STATE_CONFLICT", "Task lease is no longer active", 409);
         return json({ accepted: true, server_time: now() }, 202);
       }
       if (method === "POST" && path === "/v1/devices/pause") {
