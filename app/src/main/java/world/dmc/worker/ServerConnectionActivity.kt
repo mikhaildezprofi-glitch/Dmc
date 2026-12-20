@@ -1,6 +1,9 @@
 package world.dmc.worker
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
@@ -27,6 +30,7 @@ class ServerConnectionActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var baseUrl: EditText
     private lateinit var code: EditText
+    private lateinit var recoveryCode: EditText
     private lateinit var status: TextView
     private val prefs by lazy { getSharedPreferences("dmc_server", MODE_PRIVATE) }
 
@@ -62,6 +66,12 @@ class ServerConnectionActivity : Activity() {
         content.addView(baseUrl)
         code = EditText(this).apply { hint = "Одноразовый код регистрации"; setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY) }
         content.addView(code)
+        recoveryCode = EditText(this).apply {
+            hint = "Recovery Code для восстановления после переустановки"
+            setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
+        }
+        content.addView(recoveryCode)
+        content.addView(button("Восстановить прежнюю регистрацию") { recover() })
         content.addView(button("1 · Проверить сервер") { checkHealth() })
         content.addView(button("2 · Зарегистрировать это устройство") { enroll() })
         content.addView(button("3 · Отправить heartbeat") { heartbeat() })
@@ -117,8 +127,55 @@ class ServerConnectionActivity : Activity() {
                     .putString("key_id", result.getString("key_id")).apply()
                 DmcHeartbeatScheduler.schedule(this)
                 runOnUiThread { code.setText("") }
-                report("✓ Регистрация успешна. Device ID: ${result.getString("device_id")}. Токен сохранён с AES-GCM ключом Android Keystore.")
+                report("✓ Регистрация успешна. Device ID: ${result.getString("device_id")}. Сохраните Recovery Code из следующего окна отдельно от телефона.")
+                showRecoveryCode(result.getString("recovery_code"))
             } catch (e: Exception) { report("Регистрация не удалась: ${e.message}") }
+        }
+    }
+
+    private fun recover() {
+        val url = try { base() } catch (e: Exception) { report(e.message ?: "Invalid URL"); return }
+        val recovery = recoveryCode.text.toString().trim()
+        if (recovery.isBlank()) { report("Введите Recovery Code. Одноразовый код регистрации здесь не подходит."); return }
+        report("Проверяю Recovery Code и перевыпускаю ключ устройства…")
+        executor.execute {
+            try {
+                val publicKey = DeviceKeyManager.createNewPublicKey(this)
+                val result = DmcApiClient(url).recover(recovery, publicKey)
+                SecureTokenStore.clear(this)
+                SecureTokenStore.save(this, result.getString("access_token"))
+                prefs.edit().putString("device_id", result.getString("device_id"))
+                    .putString("key_id", result.getString("key_id")).apply()
+                DmcHeartbeatScheduler.schedule(this)
+                runOnUiThread { recoveryCode.setText("") }
+                report("✓ Регистрация восстановлена. Прежний Device ID сохранён, старый токен и ключ отозваны. Сохраните новый Recovery Code.")
+                showRecoveryCode(result.getString("recovery_code"))
+            } catch (e: Exception) {
+                report("Восстановление не удалось: ${e.message}. Если код уже использован, нужен последний выданный Recovery Code.")
+            }
+        }
+    }
+
+    private fun showRecoveryCode(value: String) {
+        runOnUiThread {
+            val field = TextView(this).apply {
+                text = value
+                textIsSelectable = true
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                setPadding(32, 24, 32, 24)
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Сохраните Recovery Code")
+                .setMessage("Это единственная копия нового кода. Предыдущий код уже недействителен. Сохраните его в менеджере паролей или другом безопасном месте.")
+                .setView(field)
+                .setPositiveButton("Копировать") { _, _ ->
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("DMC Recovery Code", value))
+                    report("Recovery Code скопирован. Сохраните его вне приложения.")
+                }
+                .setNegativeButton("Закрыть", null)
+                .show()
         }
     }
 

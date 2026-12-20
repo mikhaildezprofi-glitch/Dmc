@@ -37,6 +37,13 @@ object DeviceKeyManager {
         return Base64.encodeToString(certificate.publicKey.encoded, Base64.NO_WRAP)
     }
 
+    fun createNewPublicKey(context: Context): String {
+        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        val keyAlias = alias(context)
+        if (store.containsAlias(keyAlias)) store.deleteEntry(keyAlias)
+        return createOrLoadPublicKey(context)
+    }
+
     fun sign(context: Context, payload: ByteArray): ByteArray {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         val privateKey = keyStore.getKey(alias(context), null)

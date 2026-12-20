@@ -140,10 +140,12 @@ export default {
       const claim = await env.DB.prepare("UPDATE enrollment_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>?").bind(now(), codeHash, now()).run();
       if (!claim.meta.changes) return fail("ENROLLMENT_CODE_USED", "Enrollment code was already consumed", 409);
       const deviceId = randomId("dev"), keyId = randomId("key"), token = randomId("dmc", 32);
+      const recoveryCode = randomId("dmc-recover", 32);
+      const recoveryHash = await hashText(recoveryCode);
       const ttlDays = Math.min(365, Math.max(1, Number(env.DEVICE_TOKEN_TTL_DAYS) || 30));
       const expires = new Date(Date.now() + ttlDays * 86400000).toISOString();
-      await env.DB.prepare(`INSERT INTO devices(device_id,key_id,public_key_b64,token_hash,status,created_at,token_expires_at,owner_policy_json)
-        VALUES(?,?,?,?, 'active',?,?,?)`).bind(deviceId,keyId,body.device_public_key_spki_base64,await hashText(token),now(),expires,JSON.stringify(body.owner_policy || {})).run();
+      await env.DB.prepare(`INSERT INTO devices(device_id,key_id,public_key_b64,token_hash,status,created_at,token_expires_at,owner_policy_json,recovery_code_hash)
+        VALUES(?,?,?,?, 'active',?,?,?,?)`).bind(deviceId,keyId,body.device_public_key_spki_base64,await hashText(token),now(),expires,JSON.stringify(body.owner_policy || {}),recoveryHash).run();
       if (env.TEST_MODE === "true") {
         const input = new TextEncoder().encode("DMC server-to-phone integration test");
         await env.DB.prepare(`INSERT INTO tasks(task_id,status,input_b64,input_sha256,module_id,module_version,module_digest,requirements_json,limits_json,issued_at)
@@ -152,9 +154,38 @@ export default {
             JSON.stringify({runtime:"dmc-cpu-v1",min_memory_mb:64}),
             JSON.stringify({max_wall_time_seconds:60,max_memory_mb:128,max_input_bytes:1024,max_output_bytes:64}),now()).run();
       }
-      return json({ device_id: deviceId, key_id: keyId, access_token: token, token_expires_at: expires, server_time: now() }, 201);
+      return json({ device_id: deviceId, key_id: keyId, access_token: token, token_expires_at: expires,
+        recovery_code: recoveryCode, recovery_code_notice: "Store this code outside the app. It is shown once and rotated after every recovery.",
+        server_time: now() }, 201);
     }
-    if (path.startsWith("/v1/") && path !== "/v1/devices/enroll") {
+    if (method === "POST" && path === "/v1/devices/recover") {
+      const body = await readJson(req);
+      if (typeof body.recovery_code !== "string" || typeof body.device_public_key_spki_base64 !== "string")
+        return fail("INVALID_REQUEST", "Recovery code and new public key are required", 400);
+      if (body.recovery_code.length > 160 || body.device_public_key_spki_base64.length > 2048)
+        return fail("INVALID_REQUEST", "Recovery request exceeds allowed size", 400);
+      try {
+        await crypto.subtle.importKey("spki", fromB64(body.device_public_key_spki_base64),
+          { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+      } catch { return fail("INVALID_PUBLIC_KEY", "A valid P-256 SPKI public key is required", 400); }
+      const oldHash = await hashText(body.recovery_code);
+      const row = await env.DB.prepare("SELECT device_id, status FROM devices WHERE recovery_code_hash=?")
+        .bind(oldHash).first<any>();
+      if (!row || row.status === "revoked") return fail("RECOVERY_CODE_INVALID", "Recovery code is invalid or revoked", 401);
+      const keyId = randomId("key"), token = randomId("dmc", 32), recoveryCode = randomId("dmc-recover", 32);
+      const recoveryHash = await hashText(recoveryCode);
+      const ttlDays = Math.min(365, Math.max(1, Number(env.DEVICE_TOKEN_TTL_DAYS) || 30));
+      const expires = new Date(Date.now() + ttlDays * 86400000).toISOString();
+      const rotated = await env.DB.prepare(`UPDATE devices SET key_id=?, public_key_b64=?, token_hash=?,
+        token_expires_at=?, recovery_code_hash=?, status='active'
+        WHERE device_id=? AND recovery_code_hash=? AND status IN ('active','paused')`)
+        .bind(keyId, body.device_public_key_spki_base64, await hashText(token), expires, recoveryHash, row.device_id, oldHash).run();
+      if (!rotated.meta.changes) return fail("RECOVERY_CODE_ALREADY_USED", "Recovery code was already used. Use the latest recovery code.", 409);
+      return json({ device_id: row.device_id, key_id: keyId, access_token: token, token_expires_at: expires,
+        recovery_code: recoveryCode, recovery_code_notice: "This new recovery code replaces the previous one. Store it outside the app.",
+        server_time: now() }, 200);
+    }
+    if (path.startsWith("/v1/") && path !== "/v1/devices/enroll" && path !== "/v1/devices/recover") {
       const dev = await device(req, env);
       if (!dev) return fail("UNAUTHORIZED", "Valid device credential required", 401);
       if (dev.token_expires_at <= now()) return fail("TOKEN_EXPIRED", "Device token has expired", 401);
