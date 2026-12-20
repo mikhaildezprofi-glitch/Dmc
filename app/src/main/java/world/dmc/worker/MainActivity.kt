@@ -89,7 +89,7 @@ class MainActivity : Activity() {
         content.addView(label("Узел вычислительной сети", primary, 25f, true).apply {
             setPadding(0, dp(8), 0, dp(6))
         })
-        content.addView(label("Тестовый клиент · версия 0.3.5", muted, 14f, false))
+        content.addView(label("Тестовый клиент · версия 0.3.6", muted, 14f, false))
         content.addView(sectionTitle("Состояние узла"))
         val stateCard = card()
         stateCard.addView(label("●  Локальный режим", accent, 17f, true))
