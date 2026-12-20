@@ -16,7 +16,7 @@ class DmcApiClient(private val baseUrl: String) {
     fun enroll(code: String, publicKey: String): JSONObject {
         val body = JSONObject()
             .put("enrollment_code", code)
-            .put("app_version", "0.3.3")
+            .put("app_version", "0.3.5")
             .put("platform", "android")
             .put("device_public_key_spki_base64", publicKey)
             .put("capability_profile", JSONObject().put("abis", android.os.Build.SUPPORTED_ABIS.toList()))
@@ -31,14 +31,14 @@ class DmcApiClient(private val baseUrl: String) {
         val body = JSONObject()
             .put("recovery_code", recoveryCode)
             .put("device_public_key_spki_base64", newPublicKey)
-            .put("app_version", "0.3.3")
+            .put("app_version", "0.3.5")
             .put("platform", "android")
         return request("POST", "/v1/devices/recover", null, body)
     }
 
     fun heartbeat(token: String, state: String, battery: Int, charging: Boolean, thermal: String, network: String, memoryMb: Int): JSONObject {
         val body = JSONObject()
-            .put("app_version", "0.3.3")
+            .put("app_version", "0.3.5")
             .put("worker_state", state)
             .put("capability_profile_version", "1")
             .put("available_resources", JSONObject().put("memory_mb", memoryMb.coerceAtLeast(0)).put("cpu_slots", 1))
