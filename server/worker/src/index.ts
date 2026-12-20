@@ -257,15 +257,30 @@ export default {
         if (!safeTelemetry) return json({ task: null, retry_after_seconds: 60, deferred_reason: "DEVICE_SAFETY_GATE" });
         // Recover abandoned leases before selecting new work. Android may kill the
         // app or the phone may lose power after leasing; expired tasks must not stick.
-        await env.DB.prepare(`UPDATE tasks
-          SET status='queued', device_id=NULL, attempt_id=NULL, lease_expires_at=NULL
+        const timestamp = now();
+        // Expired leases consume an attempt. Retry only within the configured
+        // attempt budget and deadline; otherwise move the task to terminal failure.
+        await env.DB.prepare(`UPDATE tasks SET
+          status=CASE WHEN attempt_count < max_attempts AND (deadline_at IS NULL OR deadline_at>?) THEN 'queued' ELSE 'failed' END,
+          next_attempt_at=CASE WHEN attempt_count < max_attempts AND (deadline_at IS NULL OR deadline_at>?)
+            THEN strftime('%Y-%m-%dT%H:%M:%fZ','now','+' || min(300,15 * (1 << min(4,max(0,attempt_count-1)))) || ' seconds') ELSE NULL END,
+          failure_code='LEASE_EXPIRED',
+          completed_at=CASE WHEN attempt_count < max_attempts AND (deadline_at IS NULL OR deadline_at>?) THEN NULL ELSE ? END,
+          device_id=NULL, attempt_id=NULL, lease_expires_at=NULL
           WHERE status='leased' AND lease_expires_at IS NOT NULL AND lease_expires_at<=?`)
-          .bind(now()).run();
-        const task = await env.DB.prepare("SELECT * FROM tasks WHERE status='queued' ORDER BY issued_at LIMIT 1").first<any>();
+          .bind(timestamp,timestamp,timestamp,timestamp,timestamp).run();
+        const task = await env.DB.prepare(`SELECT * FROM tasks WHERE status='queued'
+          AND (next_attempt_at IS NULL OR next_attempt_at<=?)
+          AND (deadline_at IS NULL OR deadline_at>?)
+          ORDER BY priority DESC, issued_at ASC LIMIT 1`).bind(timestamp,timestamp).first<any>();
         if (!task) return json({ task: null, retry_after_seconds: 15 });
         const attemptId = randomId("attempt"), expires = new Date(Date.now() + 60000).toISOString();
-        const update = await env.DB.prepare("UPDATE tasks SET status='leased', device_id=?, attempt_id=?, lease_expires_at=? WHERE task_id=? AND status='queued'")
-          .bind(dev.device_id, attemptId, expires, task.task_id).run();
+        const update = await env.DB.prepare(`UPDATE tasks SET status='leased', device_id=?, attempt_id=?,
+          lease_expires_at=?, attempt_count=attempt_count+1
+          WHERE task_id=? AND status='queued'
+            AND (next_attempt_at IS NULL OR next_attempt_at<=?)
+            AND (deadline_at IS NULL OR deadline_at>?)`)
+          .bind(dev.device_id, attemptId, expires, task.task_id, timestamp, timestamp).run();
         if (!update.meta.changes) return json({ task: null, retry_after_seconds: 5 });
         return json({ task: { protocol_version: 1, task_id: task.task_id, attempt_id: attemptId,
           module_id: task.module_id, module_version: task.module_version, module_digest: task.module_digest,
@@ -290,10 +305,23 @@ export default {
       const failMatch = path.match(/^\/v1\/tasks\/([A-Za-z0-9_-]+)\/fail$/);
       if (method === "POST" && failMatch) {
         const body = await readJson(req);
-        const failed = await env.DB.prepare("UPDATE tasks SET status='failed', failure_code=?, completed_at=? WHERE task_id=? AND device_id=? AND attempt_id=? AND status='leased' AND lease_expires_at>?")
-          .bind(String(body.failure_code || "EXECUTION_ERROR").slice(0,48),now(),failMatch[1],dev.device_id,body.attempt_id,now()).run();
+        const timestamp = now();
+        const task = await env.DB.prepare("SELECT attempt_count,max_attempts,deadline_at FROM tasks WHERE task_id=? AND device_id=? AND attempt_id=? AND status='leased' AND lease_expires_at>?")
+          .bind(failMatch[1],dev.device_id,body.attempt_id,timestamp).first<any>();
+        if (!task) return fail("TASK_STATE_CONFLICT", "Task lease is no longer active", 409);
+        const delaySeconds = Math.min(300, 15 * (2 ** Math.min(4, Math.max(0, Number(task.attempt_count) - 1))));
+        const retryAt = new Date(Date.now() + delaySeconds * 1000).toISOString();
+        const canRetry = Number(task.attempt_count) < Number(task.max_attempts) &&
+          (!task.deadline_at || Date.parse(task.deadline_at) > Date.parse(retryAt));
+        const failed = await env.DB.prepare(`UPDATE tasks SET
+          status=?, failure_code=?, next_attempt_at=?, completed_at=?,
+          device_id=NULL, attempt_id=NULL, lease_expires_at=NULL
+          WHERE task_id=? AND device_id=? AND attempt_id=? AND status='leased' AND lease_expires_at>?`)
+          .bind(canRetry ? "queued" : "failed", String(body.failure_code || "EXECUTION_ERROR").slice(0,48),
+            canRetry ? retryAt : null, canRetry ? null : timestamp, failMatch[1], dev.device_id, body.attempt_id, timestamp).run();
         if (!failed.meta.changes) return fail("TASK_STATE_CONFLICT", "Task lease is no longer active", 409);
-        return json({ accepted: true, server_time: now() }, 202);
+        return json({ accepted: true, task_state: canRetry ? "queued" : "failed",
+          retry_after_seconds: canRetry ? delaySeconds : null, server_time: timestamp }, 202);
       }
       if (method === "POST" && path === "/v1/devices/pause") {
         await env.DB.prepare("UPDATE devices SET status='paused' WHERE device_id=?").bind(dev.device_id).run();
