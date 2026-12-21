@@ -276,15 +276,23 @@ export default {
           .bind(timestamp,timestamp).run();
         // Expired leases consume an attempt. Retry only within the configured
         // attempt budget and deadline; otherwise move the task to terminal failure.
-        await env.DB.prepare(`UPDATE tasks SET
-          status=CASE WHEN attempt_count < max_attempts AND (deadline_at IS NULL OR deadline_at>?) THEN 'queued' ELSE 'failed' END,
-          next_attempt_at=CASE WHEN attempt_count < max_attempts AND (deadline_at IS NULL OR deadline_at>?)
-            THEN strftime('%Y-%m-%dT%H:%M:%fZ','now','+' || min(300,15 * (1 << min(4,max(0,attempt_count-1)))) || ' seconds') ELSE NULL END,
-          failure_code='LEASE_EXPIRED',
-          completed_at=CASE WHEN attempt_count < max_attempts AND (deadline_at IS NULL OR deadline_at>?) THEN NULL ELSE ? END,
-          device_id=NULL, attempt_id=NULL, lease_expires_at=NULL
-          WHERE status='leased' AND lease_expires_at IS NOT NULL AND lease_expires_at<=?`)
-          .bind(timestamp,timestamp,timestamp,timestamp,timestamp).run();
+        await env.DB.batch([
+          env.DB.prepare(`INSERT OR IGNORE INTO task_attempt_events
+            (task_id,attempt_id,device_id,event_type,event_at,details_json)
+            SELECT task_id,attempt_id,device_id,'lease_expired',?,
+              json_object('attempt_count',attempt_count,'failure_code','LEASE_EXPIRED')
+            FROM tasks WHERE status='leased' AND lease_expires_at IS NOT NULL AND lease_expires_at<=?`)
+            .bind(timestamp,timestamp),
+          env.DB.prepare(`UPDATE tasks SET
+            status=CASE WHEN attempt_count < max_attempts AND (deadline_at IS NULL OR deadline_at>?) THEN 'queued' ELSE 'failed' END,
+            next_attempt_at=CASE WHEN attempt_count < max_attempts AND (deadline_at IS NULL OR deadline_at>?)
+              THEN strftime('%Y-%m-%dT%H:%M:%fZ','now','+' || min(300,15 * (1 << min(4,max(0,attempt_count-1)))) || ' seconds') ELSE NULL END,
+            failure_code='LEASE_EXPIRED',
+            completed_at=CASE WHEN attempt_count < max_attempts AND (deadline_at IS NULL OR deadline_at>?) THEN NULL ELSE ? END,
+            device_id=NULL, attempt_id=NULL, lease_expires_at=NULL
+            WHERE status='leased' AND lease_expires_at IS NOT NULL AND lease_expires_at<=?`)
+            .bind(timestamp,timestamp,timestamp,timestamp,timestamp)
+        ]);
         const memoryAvailableMb = Number(telemetry.available_resources?.memory_mb || 0);
         const cpuSlots = Number(telemetry.available_resources?.cpu_slots || 0);
         if (cpuSlots < 1) return json({ task: null, retry_after_seconds: 60, deferred_reason: "NO_CPU_CAPACITY" });
@@ -300,18 +308,25 @@ export default {
           ORDER BY priority DESC, issued_at ASC LIMIT 1`).bind(timestamp,timestamp,memoryAvailableMb).first<any>();
         if (!task) return json({ task: null, retry_after_seconds: 15 });
         const attemptId = randomId("attempt"), expires = new Date(Date.now() + 60000).toISOString();
-        const update = await env.DB.prepare(`UPDATE tasks SET status='leased', device_id=?, attempt_id=?,
-          lease_expires_at=?, attempt_count=attempt_count+1
-          WHERE task_id=? AND status='queued'
-            AND (next_attempt_at IS NULL OR next_attempt_at<=?)
-            AND (deadline_at IS NULL OR deadline_at>?)
-            AND COALESCE(CAST(json_extract(requirements_json,'$.min_memory_mb') AS INTEGER),0)<=?
-            AND (SELECT COUNT(*) FROM tasks active
-              WHERE active.device_id=? AND active.status='leased'
-                AND active.lease_expires_at>?) < ?)`)
-          .bind(dev.device_id, attemptId, expires, task.task_id, timestamp, timestamp,
-            memoryAvailableMb, dev.device_id, timestamp, maxConcurrentTasks).run();
-        if (!update.meta.changes) return json({ task: null, retry_after_seconds: 5 });
+        const leaseBatch = await env.DB.batch([
+          env.DB.prepare(`UPDATE tasks SET status='leased', device_id=?, attempt_id=?,
+            lease_expires_at=?, attempt_count=attempt_count+1
+            WHERE task_id=? AND status='queued'
+              AND (next_attempt_at IS NULL OR next_attempt_at<=?)
+              AND (deadline_at IS NULL OR deadline_at>?)
+              AND COALESCE(CAST(json_extract(requirements_json,'$.min_memory_mb') AS INTEGER),0)<=?
+              AND (SELECT COUNT(*) FROM tasks active
+                WHERE active.device_id=? AND active.status='leased'
+                  AND active.lease_expires_at>?) < ?)`)
+            .bind(dev.device_id, attemptId, expires, task.task_id, timestamp, timestamp,
+              memoryAvailableMb, dev.device_id, timestamp, maxConcurrentTasks),
+          env.DB.prepare(`INSERT OR IGNORE INTO task_attempt_events
+            (task_id,attempt_id,device_id,event_type,event_at,details_json)
+            SELECT task_id,attempt_id,device_id,'leased',?,json_object('attempt_count',attempt_count)
+            FROM tasks WHERE task_id=? AND status='leased' AND device_id=? AND attempt_id=?`)
+            .bind(timestamp,task.task_id,dev.device_id,attemptId)
+        ]);
+        if (!leaseBatch[0].meta.changes) return json({ task: null, retry_after_seconds: 5 });
         return json({ task: { protocol_version: 1, task_id: task.task_id, attempt_id: attemptId,
           module_id: task.module_id, module_version: task.module_version, module_digest: task.module_digest,
           input_sha256: task.input_sha256, input_inline_base64: task.input_b64,
@@ -334,9 +349,17 @@ export default {
         let verified = false;
         try { verified = await verifyResult(dev,task,body); } catch { verified = false; }
         if (!verified) return fail("RESULT_VERIFICATION_FAILED", "Result signature or deterministic output verification failed", 400);
-        const finalized = await env.DB.prepare("UPDATE tasks SET status='verified', result_json=?, completed_at=? WHERE task_id=? AND status='leased' AND device_id=? AND attempt_id=? AND lease_expires_at>? AND (deadline_at IS NULL OR deadline_at>?)")
-          .bind(JSON.stringify({ output_sha256: body.output_sha256, duration_ms: body.execution.duration_ms }),resultTime,task.task_id,dev.device_id,body.attempt_id,resultTime,resultTime).run();
-        if (!finalized.meta.changes) return fail("TASK_STATE_CONFLICT", "Task was already finalized or reassigned", 409);
+        const finalizeBatch = await env.DB.batch([
+          env.DB.prepare("UPDATE tasks SET status='verified', result_json=?, completed_at=? WHERE task_id=? AND status='leased' AND device_id=? AND attempt_id=? AND lease_expires_at>? AND (deadline_at IS NULL OR deadline_at>?)")
+            .bind(JSON.stringify({ output_sha256: body.output_sha256, duration_ms: body.execution.duration_ms }),resultTime,task.task_id,dev.device_id,body.attempt_id,resultTime,resultTime),
+          env.DB.prepare(`INSERT OR IGNORE INTO task_attempt_events
+            (task_id,attempt_id,device_id,event_type,event_at,details_json)
+            SELECT task_id,attempt_id,device_id,'verified',?,
+              json_object('duration_ms',?,'output_sha256',?)
+            FROM tasks WHERE task_id=? AND status='verified' AND device_id=? AND attempt_id=?`)
+            .bind(resultTime,body.execution.duration_ms,body.output_sha256,task.task_id,dev.device_id,body.attempt_id)
+        ]);
+        if (!finalizeBatch[0].meta.changes) return fail("TASK_STATE_CONFLICT", "Task was already finalized or reassigned", 409);
         return json({ accepted: true, verification_state: "verified", server_time: now() }, 202);
       }
       const failMatch = path.match(/^\/v1\/tasks\/([A-Za-z0-9_-]+)\/fail$/);
