@@ -112,6 +112,7 @@ async function verifyResult(dev: any, task: any, body: any): Promise<boolean> {
       !Number.isInteger(p.duration_ms) || p.duration_ms < 0 || p.duration_ms > 3600000 ||
       !Number.isInteger(p.peak_memory_mb) || p.peak_memory_mb < 0 || p.peak_memory_mb > 32768 ||
       typeof body.output_inline_base64 !== "string" || body.output_inline_base64.length > 128) return false;
+  if (task.module_digest !== await hashText("dmc.cpu.sha256@1.0.0")) return false;
   const input = fromB64(task.input_b64);
   const maxInput = Number(JSON.parse(task.limits_json || "{}").max_input_bytes || 1048576);
   const maxOutput = Number(JSON.parse(task.limits_json || "{}").max_output_bytes || 64);
@@ -320,6 +321,11 @@ export default {
       const resultMatch = path.match(/^\/v1\/tasks\/([A-Za-z0-9_-]+)\/result$/);
       if (method === "POST" && resultMatch) {
         const body = await readJson(req);
+        if (!body || typeof body !== "object" || Array.isArray(body) ||
+            body.protocol_version !== 1 || typeof body.attempt_id !== "string" ||
+            body.attempt_id.length < 16 || body.attempt_id.length > 128) {
+          return fail("INVALID_RESULT_ENVELOPE", "Result envelope does not match DMC protocol v1", 400);
+        }
         const resultTime = now();
         const task = await env.DB.prepare("SELECT * FROM tasks WHERE task_id=? AND device_id=? AND attempt_id=?")
           .bind(resultMatch[1],dev.device_id,body.attempt_id).first<any>();
@@ -336,6 +342,11 @@ export default {
       const failMatch = path.match(/^\/v1\/tasks\/([A-Za-z0-9_-]+)\/fail$/);
       if (method === "POST" && failMatch) {
         const body = await readJson(req);
+        if (!body || typeof body !== "object" || Array.isArray(body) ||
+            typeof body.attempt_id !== "string" || body.attempt_id.length < 16 ||
+            body.attempt_id.length > 128) {
+          return fail("INVALID_FAILURE_ENVELOPE", "Failure report requires a valid attempt ID", 400);
+        }
         const timestamp = now();
         const task = await env.DB.prepare("SELECT attempt_count,max_attempts,deadline_at FROM tasks WHERE task_id=? AND device_id=? AND attempt_id=? AND status='leased' AND lease_expires_at>?")
           .bind(failMatch[1],dev.device_id,body.attempt_id,timestamp).first<any>();
