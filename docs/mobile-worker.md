@@ -24,7 +24,7 @@ Initial controls:
 - Minimum battery threshold.
 - Maximum temperature/thermal status.
 - Maximum CPU utilization.
-- Maximum concurrent jobs (initially one).
+- Maximum concurrent jobs (initially one). The server enforces this limit on active leases, defaults to one, and clamps the configured value to the reported CPU slot count and a hard maximum of four.
 - Allowed workload classes.
 - Manual pause and revoke.
 
