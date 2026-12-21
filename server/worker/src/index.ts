@@ -56,7 +56,7 @@ async function device(req: Request, env: Env) {
   const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!token) return null;
   const tokenHash = await hashText(token);
-  return await env.DB.prepare("SELECT device_id, key_id, public_key_b64, status, token_expires_at, last_seen, telemetry_json FROM devices WHERE token_hash = ?")
+  return await env.DB.prepare("SELECT device_id, key_id, public_key_b64, status, token_expires_at, last_seen, telemetry_json, owner_policy_json FROM devices WHERE token_hash = ?")
     .bind(tokenHash).first<any>();
 }
 function derToRaw(der: Uint8Array): Uint8Array {
@@ -277,6 +277,12 @@ export default {
         const memoryAvailableMb = Number(telemetry.available_resources?.memory_mb || 0);
         const cpuSlots = Number(telemetry.available_resources?.cpu_slots || 0);
         if (cpuSlots < 1) return json({ task: null, retry_after_seconds: 60, deferred_reason: "NO_CPU_CAPACITY" });
+        // Enforce a bounded per-device lease cap from the owner policy.
+        let ownerPolicy: any = {};
+        try { ownerPolicy = dev.owner_policy_json ? JSON.parse(dev.owner_policy_json) : {}; } catch { ownerPolicy = {}; }
+        const requestedCap = Number(ownerPolicy.max_concurrent_tasks);
+        const maxConcurrentTasks = Math.max(1, Math.min(4, cpuSlots,
+          Number.isInteger(requestedCap) && requestedCap > 0 ? requestedCap : 1));
         // Match declared task requirements against fresh worker telemetry before
         // leasing. A device must never receive work that exceeds its reported RAM.
         const task = await env.DB.prepare(`SELECT * FROM tasks WHERE status='queued'
@@ -291,8 +297,12 @@ export default {
           WHERE task_id=? AND status='queued'
             AND (next_attempt_at IS NULL OR next_attempt_at<=?)
             AND (deadline_at IS NULL OR deadline_at>?)
-            AND COALESCE(CAST(json_extract(requirements_json,'$.min_memory_mb') AS INTEGER),0)<=?)`)
-          .bind(dev.device_id, attemptId, expires, task.task_id, timestamp, timestamp, memoryAvailableMb).run();
+            AND COALESCE(CAST(json_extract(requirements_json,'$.min_memory_mb') AS INTEGER),0)<=?
+            AND (SELECT COUNT(*) FROM tasks active
+              WHERE active.device_id=? AND active.status='leased'
+                AND active.lease_expires_at>?) < ?)`)
+          .bind(dev.device_id, attemptId, expires, task.task_id, timestamp, timestamp,
+            memoryAvailableMb, dev.device_id, timestamp, maxConcurrentTasks).run();
         if (!update.meta.changes) return json({ task: null, retry_after_seconds: 5 });
         return json({ task: { protocol_version: 1, task_id: task.task_id, attempt_id: attemptId,
           module_id: task.module_id, module_version: task.module_version, module_digest: task.module_digest,
