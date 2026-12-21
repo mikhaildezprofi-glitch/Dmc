@@ -14,3 +14,14 @@ CREATE INDEX IF NOT EXISTS idx_attempt_events_device_time
   ON task_attempt_events(device_id, event_at);
 CREATE INDEX IF NOT EXISTS idx_attempt_events_task
   ON task_attempt_events(task_id, attempt_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_attempt_events_no_update
+BEFORE UPDATE ON task_attempt_events
+BEGIN
+  SELECT RAISE(ABORT, 'task attempt events are immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_attempt_events_no_delete
+BEFORE DELETE ON task_attempt_events
+BEGIN
+  SELECT RAISE(ABORT, 'task attempt events are immutable');
+END;
