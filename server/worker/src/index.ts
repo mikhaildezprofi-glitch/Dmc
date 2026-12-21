@@ -274,18 +274,25 @@ export default {
           device_id=NULL, attempt_id=NULL, lease_expires_at=NULL
           WHERE status='leased' AND lease_expires_at IS NOT NULL AND lease_expires_at<=?`)
           .bind(timestamp,timestamp,timestamp,timestamp,timestamp).run();
+        const memoryAvailableMb = Number(telemetry.available_resources?.memory_mb || 0);
+        const cpuSlots = Number(telemetry.available_resources?.cpu_slots || 0);
+        if (cpuSlots < 1) return json({ task: null, retry_after_seconds: 60, deferred_reason: "NO_CPU_CAPACITY" });
+        // Match declared task requirements against fresh worker telemetry before
+        // leasing. A device must never receive work that exceeds its reported RAM.
         const task = await env.DB.prepare(`SELECT * FROM tasks WHERE status='queued'
           AND (next_attempt_at IS NULL OR next_attempt_at<=?)
           AND (deadline_at IS NULL OR deadline_at>?)
-          ORDER BY priority DESC, issued_at ASC LIMIT 1`).bind(timestamp,timestamp).first<any>();
+          AND COALESCE(CAST(json_extract(requirements_json,'$.min_memory_mb') AS INTEGER),0)<=?
+          ORDER BY priority DESC, issued_at ASC LIMIT 1`).bind(timestamp,timestamp,memoryAvailableMb).first<any>();
         if (!task) return json({ task: null, retry_after_seconds: 15 });
         const attemptId = randomId("attempt"), expires = new Date(Date.now() + 60000).toISOString();
         const update = await env.DB.prepare(`UPDATE tasks SET status='leased', device_id=?, attempt_id=?,
           lease_expires_at=?, attempt_count=attempt_count+1
           WHERE task_id=? AND status='queued'
             AND (next_attempt_at IS NULL OR next_attempt_at<=?)
-            AND (deadline_at IS NULL OR deadline_at>?)`)
-          .bind(dev.device_id, attemptId, expires, task.task_id, timestamp, timestamp).run();
+            AND (deadline_at IS NULL OR deadline_at>?)
+            AND COALESCE(CAST(json_extract(requirements_json,'$.min_memory_mb') AS INTEGER),0)<=?)`)
+          .bind(dev.device_id, attemptId, expires, task.task_id, timestamp, timestamp, memoryAvailableMb).run();
         if (!update.meta.changes) return json({ task: null, retry_after_seconds: 5 });
         return json({ task: { protocol_version: 1, task_id: task.task_id, attempt_id: attemptId,
           module_id: task.module_id, module_version: task.module_version, module_digest: task.module_digest,
