@@ -296,14 +296,16 @@ export default {
       const resultMatch = path.match(/^\/v1\/tasks\/([A-Za-z0-9_-]+)\/result$/);
       if (method === "POST" && resultMatch) {
         const body = await readJson(req);
+        const resultTime = now();
         const task = await env.DB.prepare("SELECT * FROM tasks WHERE task_id=? AND device_id=? AND attempt_id=?")
           .bind(resultMatch[1],dev.device_id,body.attempt_id).first<any>();
-        if (!task || task.status !== "leased" || task.lease_expires_at <= now()) return fail("LEASE_EXPIRED", "Task lease is invalid or expired", 410);
+        if (!task || task.status !== "leased" || task.lease_expires_at <= resultTime ||
+            (task.deadline_at && task.deadline_at <= resultTime)) return fail("LEASE_EXPIRED", "Task lease is invalid or task deadline has passed", 410);
         let verified = false;
         try { verified = await verifyResult(dev,task,body); } catch { verified = false; }
         if (!verified) return fail("RESULT_VERIFICATION_FAILED", "Result signature or deterministic output verification failed", 400);
-        const finalized = await env.DB.prepare("UPDATE tasks SET status='verified', result_json=?, completed_at=? WHERE task_id=? AND status='leased' AND device_id=? AND attempt_id=?")
-          .bind(JSON.stringify({ output_sha256: body.output_sha256, duration_ms: body.execution.duration_ms }),now(),task.task_id,dev.device_id,body.attempt_id).run();
+        const finalized = await env.DB.prepare("UPDATE tasks SET status='verified', result_json=?, completed_at=? WHERE task_id=? AND status='leased' AND device_id=? AND attempt_id=? AND lease_expires_at>? AND (deadline_at IS NULL OR deadline_at>?)")
+          .bind(JSON.stringify({ output_sha256: body.output_sha256, duration_ms: body.execution.duration_ms }),resultTime,task.task_id,dev.device_id,body.attempt_id,resultTime,resultTime).run();
         if (!finalized.meta.changes) return fail("TASK_STATE_CONFLICT", "Task was already finalized or reassigned", 409);
         return json({ accepted: true, verification_state: "verified", server_time: now() }, 202);
       }
