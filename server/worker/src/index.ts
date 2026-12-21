@@ -24,9 +24,48 @@ async function sha(bytes: Uint8Array): Promise<string> {
   return [...digest].map(x => x.toString(16).padStart(2, "0")).join("");
 }
 async function hashText(s: string): Promise<string> { return sha(new TextEncoder().encode(s)); }
+class ApiError extends Error {
+  constructor(readonly code: string, readonly status: number, message: string) {
+    super(message);
+  }
+}
 async function readJson(req: Request): Promise<any> {
-  if (Number(req.headers.get("content-length") || "0") > 1_500_000) throw new Error("PAYLOAD_TOO_LARGE");
-  return await req.json();
+  const maxBytes = 1_500_000;
+  const declaredLength = Number(req.headers.get("content-length") || "0");
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new ApiError("PAYLOAD_TOO_LARGE", 413, "JSON request body exceeds the 1.5 MB limit");
+  }
+  const contentType = (req.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") {
+    throw new ApiError("UNSUPPORTED_MEDIA_TYPE", 415, "Content-Type must be application/json");
+  }
+  const reader = req.body?.getReader();
+  if (!reader) throw new ApiError("INVALID_JSON", 400, "A JSON request body is required");
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch {}
+        throw new ApiError("PAYLOAD_TOO_LARGE", 413, "JSON request body exceeds the 1.5 MB limit");
+      }
+      chunks.push(part.value);
+    }
+  } catch (error) {
+    try { await reader.cancel(); } catch {}
+    throw error;
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new ApiError("INVALID_JSON", 400, "Request body is not valid UTF-8 JSON");
+  }
 }
 function fail(code: string, message: string, status: number, retryable = false) {
   return json({ error: { code, message, retryable, request_id: randomId("req", 8) } }, status);
@@ -130,6 +169,7 @@ async function verifyResult(dev: any, task: any, body: any): Promise<boolean> {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    try {
     const url = new URL(req.url), path = url.pathname, method = req.method;
     if (method === "GET" && path === "/health") return json({ status: "ok", service: "dmc-control-plane", api_version: 1, server_time: now() });
     if (method === "POST" && path === "/v1/admin/enrollment-codes") {
@@ -398,5 +438,9 @@ export default {
       }
     }
     return fail("NOT_FOUND", "Route not found", 404);
+    } catch (error) {
+      if (error instanceof ApiError) return fail(error.code, error.message, error.status);
+      return fail("INTERNAL_ERROR", "The request could not be processed", 500, true);
+    }
   }
 };
