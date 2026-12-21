@@ -30,7 +30,8 @@ Exit: repeatable verified task completion with safe failure and idempotent accou
 ## Stage 2 — Small pool
 
 - [ ] Test with 3–5 independently controlled devices.
-- [ ] Queue, scheduling, retries and duplicate verification.
+- [x] Queue, scheduling, bounded retries, deadline handling and immutable attempt audit events.
+- [ ] Duplicate execution and independent cross-worker verification.
 - [ ] Reliability and performance telemetry.
 - [ ] AI inference proof of concept as a separate workload profile.
 
