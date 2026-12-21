@@ -9,6 +9,7 @@ for name in (
     "0001_init.sql",
     "0002_device_recovery.sql",
     "0003_bounded_task_retries.sql",
+    "0004_attempt_audit_events.sql",
 ):
     db.executescript((ROOT / "server" / "migrations" / name).read_text(encoding="utf-8"))
 
@@ -68,4 +69,15 @@ cap_update = db.execute("""UPDATE tasks SET status='leased',device_id='device-ca
         AND active.status='leased' AND active.lease_expires_at>'2026-01-01T00:00:00.000Z') < 1""")
 assert cap_update.rowcount == 0, cap_update.rowcount
 assert db.execute("SELECT status FROM tasks WHERE task_id='cap-2'").fetchone()[0] == 'queued'
+
+# Attempt audit records are unique per task/attempt/event and immutable.
+db.execute("INSERT INTO task_attempt_events(task_id,attempt_id,device_id,event_type,event_at,details_json) VALUES('audit-task','audit-attempt','device-audit','leased','2026-01-01T00:00:00.000Z','{}')")
+db.execute("INSERT OR IGNORE INTO task_attempt_events(task_id,attempt_id,device_id,event_type,event_at,details_json) VALUES('audit-task','audit-attempt','device-audit','leased','2026-01-01T00:00:01.000Z','{}')")
+assert db.execute("SELECT COUNT(*) FROM task_attempt_events WHERE task_id='audit-task'").fetchone()[0] == 1
+try:
+    db.execute("UPDATE task_attempt_events SET details_json='{}' WHERE task_id='audit-task'")
+    raise AssertionError("audit event update unexpectedly succeeded")
+except sqlite3.IntegrityError:
+    pass
+
 print("Task migration and retry scheduling smoke tests passed.")
