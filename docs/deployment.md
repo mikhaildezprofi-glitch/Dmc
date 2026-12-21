@@ -21,7 +21,7 @@ Do not reuse tokens from other projects. Do not store credentials in source file
 6. Do not enqueue production/customer work until result verification and operational monitoring are validated.
 
 ## Current and pending safety configuration
-- Migration `0003_bounded_task_retries.sql` is required before the matching Worker source is deployed. It adds bounded attempt counts, optional deadlines, retry timestamps and priority. The manual deployment workflow applies it before Worker deployment; do not deploy the new source separately against the old schema.
+- Migrations `0003_bounded_task_retries.sql` and `0004_attempt_audit_events.sql` are required before the matching Worker source is deployed. They add bounded retries/deadlines/priority and immutable attempt audit events. The manual deployment workflow applies all pending migrations before Worker deployment; do not deploy the new source separately against the old schema.
 
 - `TEST_MODE=false` is active in the live Worker and configured in `server/wrangler.jsonc`.
 - The repository now contains stricter device-lease checks: heartbeat no older than five minutes, Wi-Fi, charging, battery >=40%, and thermal state `none` or `light`.
