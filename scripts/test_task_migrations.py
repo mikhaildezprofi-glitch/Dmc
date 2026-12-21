@@ -58,4 +58,14 @@ selected = db.execute(
     "SELECT task_id FROM tasks WHERE status='queued' ORDER BY priority DESC,issued_at ASC LIMIT 1"
 ).fetchone()[0]
 assert selected == "high", selected
+# The lease UPDATE itself enforces the per-device cap atomically.
+db.execute("INSERT INTO tasks(task_id,status,input_b64,input_sha256,module_id,module_version,module_digest,requirements_json,limits_json,issued_at,device_id,attempt_id,lease_expires_at) VALUES('cap-1','leased','','','m','1','d','{}','{}','2026-01-01T00:00:00.000Z','device-cap','attempt-1','2099-01-01T00:00:00.000Z')")
+db.execute("INSERT INTO tasks(task_id,status,input_b64,input_sha256,module_id,module_version,module_digest,requirements_json,limits_json,issued_at) VALUES('cap-2','queued','','','m','1','d','{}','{}','2026-01-01T00:00:00.000Z')")
+cap_update = db.execute("""UPDATE tasks SET status='leased',device_id='device-cap',
+    attempt_id='attempt-2',lease_expires_at='2099-01-01T00:01:00.000Z'
+    WHERE task_id='cap-2' AND status='queued'
+      AND (SELECT COUNT(*) FROM tasks active WHERE active.device_id='device-cap'
+        AND active.status='leased' AND active.lease_expires_at>'2026-01-01T00:00:00.000Z') < 1""")
+assert cap_update.rowcount == 0, cap_update.rowcount
+assert db.execute("SELECT status FROM tasks WHERE task_id='cap-2'").fetchone()[0] == 'queued'
 print("Task migration and retry scheduling smoke tests passed.")
