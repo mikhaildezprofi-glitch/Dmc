@@ -99,16 +99,26 @@ async function verifyResult(dev: any, task: any, body: any): Promise<boolean> {
     thermal_status_at_start: body.execution?.thermal_status_at_start || "unknown",
     thermal_status_at_end: body.execution?.thermal_status_at_end || "unknown"
   };
-  if (p.key_id !== dev.key_id || p.task_id !== task.task_id || p.attempt_id !== task.attempt_id ||
+  const thermalStates = ["none", "light", "moderate", "severe", "critical", "unknown"];
+  if (body.protocol_version !== 1 || !body.execution || !body.worker_proof ||
+      typeof body.worker_proof.signature !== "string" || body.worker_proof.signature.length > 2048 ||
+      typeof p.worker_runtime_version !== "string" || p.worker_runtime_version.length < 1 ||
+      p.worker_runtime_version.length > 64 ||
+      !thermalStates.includes(p.thermal_status_at_start) || !thermalStates.includes(p.thermal_status_at_end) ||
+      p.key_id !== dev.key_id || p.task_id !== task.task_id || p.attempt_id !== task.attempt_id ||
+      p.module_id !== task.module_id || p.module_version !== task.module_version ||
       p.module_id !== "dmc.cpu.sha256" || p.module_version !== "1.0.0" ||
       !/^[a-f0-9]{64}$/.test(p.input_sha256) || !/^[a-f0-9]{64}$/.test(p.output_sha256) ||
       !Number.isInteger(p.duration_ms) || p.duration_ms < 0 || p.duration_ms > 3600000 ||
-      !Number.isInteger(p.peak_memory_mb) || p.peak_memory_mb < 0 || p.peak_memory_mb > 32768) return false;
+      !Number.isInteger(p.peak_memory_mb) || p.peak_memory_mb < 0 || p.peak_memory_mb > 32768 ||
+      typeof body.output_inline_base64 !== "string" || body.output_inline_base64.length > 128) return false;
   const input = fromB64(task.input_b64);
+  const maxInput = Number(JSON.parse(task.limits_json || "{}").max_input_bytes || 1048576);
+  const maxOutput = Number(JSON.parse(task.limits_json || "{}").max_output_bytes || 64);
+  if (input.length > Math.min(1048576, maxInput) || 64 > maxOutput) return false;
   const inputHash = await sha(input);
   if (inputHash !== task.input_sha256 || p.input_sha256 !== inputHash) return false;
-  const expectedOutput = new TextEncoder().encode(inputHash);
-  const output = fromB64(body.output_inline_base64 || "");
+  const output = fromB64(body.output_inline_base64);
   if (output.length !== 64 || await sha(output) !== p.output_sha256 ||
       new TextDecoder().decode(output) !== inputHash) return false;
   const publicKey = await crypto.subtle.importKey("spki", fromB64(dev.public_key_b64),
