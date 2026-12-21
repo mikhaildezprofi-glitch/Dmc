@@ -277,12 +277,9 @@ export default {
         const memoryAvailableMb = Number(telemetry.available_resources?.memory_mb || 0);
         const cpuSlots = Number(telemetry.available_resources?.cpu_slots || 0);
         if (cpuSlots < 1) return json({ task: null, retry_after_seconds: 60, deferred_reason: "NO_CPU_CAPACITY" });
-        // Enforce a bounded per-device lease cap from the owner policy.
-        let ownerPolicy: any = {};
-        try { ownerPolicy = dev.owner_policy_json ? JSON.parse(dev.owner_policy_json) : {}; } catch { ownerPolicy = {}; }
-        const requestedCap = Number(ownerPolicy.max_concurrent_tasks);
-        const maxConcurrentTasks = Math.max(1, Math.min(4, cpuSlots,
-          Number.isInteger(requestedCap) && requestedCap > 0 ? requestedCap : 1));
+        // Android v1 executor is single-task only. Keep the server hard cap at
+        // one until a later client version implements and tests parallel execution.
+        const maxConcurrentTasks = 1;
         // Match declared task requirements against fresh worker telemetry before
         // leasing. A device must never receive work that exceeds its reported RAM.
         const task = await env.DB.prepare(`SELECT * FROM tasks WHERE status='queued'
