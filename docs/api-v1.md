@@ -49,7 +49,7 @@ Submit one result for the active lease.
 
 Request: result envelope defined in `protocol-v1.md`.
 
-Response: `accepted`, `verification_state`, `server_time`. Acceptance for transport does not imply billable success; only a later verified terminal state can be billable.
+Response: `accepted`, `verification_state`, `server_time`. The server rejects results submitted after either the lease expiry or task deadline, and finalization rechecks both conditions atomically. Acceptance for transport does not imply billable success; only a later verified terminal state can be billable.
 
 ### POST /tasks/{task_id}/fail
 
